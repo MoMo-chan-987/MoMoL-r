@@ -34,6 +34,40 @@ ISCC_CANDIDATES = [
     pathlib.Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
     pathlib.Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
 ]
+# 运行期数据绝不能被打进 exe 目录或安装包：构建前后都做硬检查。
+DIST_FORBIDDEN_ROOT = ("config.yaml", "desktop-state.json", "desktop-ipc.json", "qrcode.png", "data", "logs")
+
+
+def runtime_data_in_dist() -> list[str]:
+    hits: list[str] = []
+    if not APP_DIST.exists():
+        return hits
+    for name in DIST_FORBIDDEN_ROOT:
+        if (APP_DIST / name).exists():
+            hits.append(name)
+    for path in APP_DIST.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(APP_DIST).as_posix()
+        name = path.name.lower()
+        if (
+            name in {"config.yaml", "desktop-state.json", "desktop-ipc.json", "qrcode.png"}
+            or name.endswith((".log", ".har", ".cookie", ".dmp"))
+            or name.startswith("credentials")
+        ):
+            hits.append(rel)
+    return sorted(set(hits))
+
+
+def assert_clean_dist() -> None:
+    hits = runtime_data_in_dist()
+    if hits:
+        raise SystemExit(
+            "构建中止：dist/MoMoLauncher 中发现运行期数据/账号凭证，绝不能打包或上传：\n  - "
+            + "\n  - ".join(hits[:20])
+            + "\n请清理 dist 后重试（或删除 dist 重新构建）。"
+        )
+    print("已确认 dist/MoMoLauncher 不含 config/data/logs/凭证/日志等运行期数据")
 
 
 def project_version() -> str:
@@ -117,15 +151,23 @@ def copy_exm() -> None:
 def build_installer() -> pathlib.Path:
     iscc = find_iscc()
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
+    assert_clean_dist()
+    # 清掉旧的安装包/SHA，确保 release/ 里永远只有本次产物，避免旧包或杂项被上传。
+    for old in list(RELEASE_DIR.glob("*.exe")) + [RELEASE_DIR / "SHA256SUMS.txt"]:
+        if old.exists():
+            old.unlink()
     run_step([str(iscc), str(ROOT / "installer" / "MoMoLauncher.iss")])
     version = project_version()
     installer = RELEASE_DIR / f"MoMoLauncher-Setup-{version}.exe"
     if not installer.exists():
         raise SystemExit(f"安装包未生成：{installer}")
-    sums = []
-    for path in sorted(RELEASE_DIR.glob("*.exe")):
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        sums.append(f"{digest}  {path.name}")
+    unexpected = sorted(
+        p.name for p in RELEASE_DIR.iterdir() if p.is_file() and p.name not in {installer.name, "SHA256SUMS.txt"}
+    )
+    if unexpected:
+        raise SystemExit(f"release/ 出现白名单外的文件，拒绝生成 SHA256SUMS：{unexpected}")
+    digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+    sums = [f"{digest}  {installer.name}"]
     (RELEASE_DIR / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="ascii")
     print("SHA256SUMS:")
     for line in sums:
@@ -143,6 +185,7 @@ def main() -> int:
         build_exe()
     if not (APP_DIST / "ex_m" / "Release" / "loader.release.exe").exists():
         copy_exm()
+    assert_clean_dist()
     if not args.skip_installer:
         installer = build_installer()
         print(f"完成，用时 {time.time() - started:.1f}s；安装包: {installer}")

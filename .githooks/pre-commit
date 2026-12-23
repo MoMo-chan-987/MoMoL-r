@@ -1,0 +1,11 @@
+#!/bin/sh
+# MoMoLauncher 防泄漏 pre-commit：暂存区若含账号数据/凭证/运行状态，立即拒绝提交。
+ROOT="$(git rev-parse --show-toplevel)" || exit 1
+if [ -x "$ROOT/.venv/Scripts/python.exe" ]; then
+  PY="$ROOT/.venv/Scripts/python.exe"
+elif command -v python3 >/dev/null 2>&1; then
+  PY="$(command -v python3)"
+else
+  PY="$(command -v python)"
+fi
+exec "$PY" "$ROOT/scripts/privacy_guard.py" --staged

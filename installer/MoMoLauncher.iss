@@ -44,9 +44,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescription: "附加图标："; Flags: checkedonce
 
 [Files]
-Source: "..\dist\MoMoLauncher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 纵深防御：即使 dist 被误放了运行数据，也绝不随安装包分发（构建脚本另有硬检查）。
+Source: "..\dist\MoMoLauncher\*"; DestDir: "{app}"; Excludes: "config.yaml,desktop-state.json,desktop-ipc.json,qrcode.png,data\*,logs\*,*.log,*.har,*.cookie,*.dmp,credentials*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\desktop.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\privacy.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "MoMoLauncher 桌面客户端"

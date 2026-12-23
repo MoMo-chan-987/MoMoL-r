@@ -4,10 +4,29 @@ __pycache__/
 .idea/
 venv/
 config.yaml
+config.local.yaml
+config-*.yaml
+config_*.yaml
 qrcode.png
 *.log
 data/
 logs/
+desktop-state.json
+desktop-ipc.json
+*.har
+*.cookie
+*.dmp
+cookies.txt
+credentials*.yaml
+credentials*.json
+*.sqlite
+*.sqlite3
+*.db
+.env
+.env.*
+backups/
+backup/
+exports/
 
 # MoMoLauncher desktop / build artifacts
 ex_m/
@@ -15,6 +34,5 @@ build/
 dist/
 installer/output/
 release/
-desktop-state.json
 .pytest_cache/
 *.egg-info/
