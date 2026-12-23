@@ -1,0 +1,11 @@
+MoMoLauncher 12240 — 【数据删除】桌面版
+
+本安装包是 MiyoQian 的独立桌面衍生项目：
+- 安装到当前用户目录（默认 %LOCALAPPDATA%\Programs\MoMoLauncher），无需管理员权限。
+- 配置、登录凭证、日志与窗口状态保存在程序目录旁（便携模式，首次运行为空白配置）。
+- 保留浏览器控制台与 CLI：也可用 `MoMoLauncher.exe serve --open-browser` 启动浏览器模式。
+- 内置第三方程序 Ex_M（loader.release.exe）用于「启动【数据删除】」按钮；该程序未签名，随安装包一并分发。
+- 本安装包未做代码签名，首次运行可能出现 Windows SmartScreen 提示，请选择“更多信息 → 仍要运行”。
+- 卸载程序会删除程序目录及其中保存的配置、凭证、日志；请先备份需要保留的数据。
+
+项目与更新：https://github.com/MoMo-chan-987/MoMoL-r

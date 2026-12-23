@@ -1,0 +1,5033 @@
+const gameOptions = [
+  ["genshin", "原神"],
+  ["zzz", "绝区零"],
+  ["planet", "星布谷地"],
+];
+
+const cloudGameOptions = [
+  ["genshin", "云原神", false, ""],
+  ["zzz", "云绝区零", false, ""],
+];
+
+const bbsForumOptions = [
+  ["5", "大别野"],
+  ["2", "原神"],
+  ["8", "绝区零"],
+  ["9", "崩坏：因缘精灵"],
+  ["10", "星布谷地"],
+];
+const defaultBbsForums = ["5", "2"];
+
+// 任务配置里的三个模块，用按钮 + 弹窗配置
+const taskModules = [
+  ["game", "游戏社区签到"],
+  ["cloud", "云游戏签到"],
+  ["bbs", "米游币任务"],
+];
+let config = null;
+let toastTimer = null;
+let autoSaveTimer = null;
+let isSavingConfig = false;
+let lastLoginStatus = "";
+let activeLoginIndex = null;
+let localLoginPanel = null;
+let loginCountdownTimer = null;
+let loginErrorCollapseTimer = null;
+let editingAccountIndex = null;
+let expandedCloudAccounts = new Set();
+let taskModalKind = null;     // 当前在弹窗里配置的任务（game / cloud / bbs）
+let taskModalEl = null;
+let logsPinnedToBottom = true;
+let activeView = "dashboard";
+const ACCOUNTS_VISIBLE = 3;      // 账号栏最多同时露出几个账号，其余在列表里滚动
+const PANEL_STATE_KEY = "momolauncher.panels";
+const GITHUB_REPO_URL = "https://github.com/MoMo-chan-987/MoMoL-r";
+const GITHUB_RELEASE_URL = "https://github.com/MoMo-chan-987/MoMoL-r/releases";
+const STAR_PROMPT_KEY = "momolauncher.starPrompt";
+const STAR_FIRST_CHECKIN_DELAY_MS = 1500;           // 首次执行签到完成后延迟 1.5 秒弹出
+const STAR_REVISIT_DELAY_MS = 30 * 1000;            // 后续下次进入管理界面延迟 30 秒弹出
+const STAR_MIN_REVISIT_GAP_MS = 5 * 60 * 1000;      // 防抖：刚关闭后短时间内刷新页面不重复弹
+let starPromptTimer = null;
+let starPromptShownThisVisit = false;
+let starPromptStatusInitialized = false;
+let lastSchedulerRunning = false;
+let lastSchedulerRunAt = "";
+const LOG_PANEL_GAP = 16;        // 日志栏贴着窗口底部时留的边距（与桌面端 .shell 上下边距对齐）
+const LOG_PANEL_TOP = 16;        // 同 CSS 里 .side-column 的 sticky top
+let logFitQueued = false;
+const DEFAULT_AVATAR = "/assets/momo-avatar.png";
+let accountAvatars = {};         // 账号 UID -> 米游社头像地址，取到才有
+const avatarRequested = new Set(); // 已经问过后端的 UID，一次打开页面只问一次
+let deviceInfo = null;           // GET /api/device 的结果，没取到是 null
+let deviceError = "";            // 读取设备信息失败的原因
+let deviceBusy = "";             // 正在进行的操作（fp / import / reset），空表示空闲
+let deviceImportDraft = "";      // 导入框里还没提交的文字，面板重绘时保留
+let updateState = null;          // GET /api/update/status 的结果
+let updateError = "";            // 读取或检查更新失败的原因
+let updateBusy = "";             // 正在进行的操作（check / auto-check），空表示空闲
+let updateStatusPollTimer = 0;   // 后端后台检查中时的轻量轮询
+let updateStartupWaitTimer = 0;  // 等待后台线程完成首次检查（页面不重复打 GitHub）
+let updatePageChecked = false;
+const UPDATE_BANNER_DISMISS_KEY = "momolauncher.dismissed_update_release_v1";
+const UPDATE_INTERVAL_OPTIONS = [1, 3, 6, 12, 24];
+let desktopInfo = null;          // GET /api/desktop/info 的结果
+let desktopLoading = false;
+let desktopLoadError = "";
+let desktopSaving = false;
+let desktopSaveMessage = { tone: "", text: "" };
+let desktopDraft = null;         // 保存失败时保留用户输入，避免输入框被旧值冲掉
+let launchingGame = false;
+let gameStartPollTimer = 0;
+let gameStartPollSeq = 0;
+const GAME_START_POLL_INTERVAL = 1200;
+const GAME_START_POLL_TIMEOUT = 180000;
+let desktopInfoSeq = 0;
+
+
+const $ = (id) => document.getElementById(id);
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || "请求失败");
+    error.status = response.status;
+    error.code = data.code || "";
+    error.aigis = data.aigis;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
+
+function showToast(message) {
+  const toast = $("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), Math.min(15000, Math.max(2600, String(message).length * 90)));
+}
+
+async function loadConfig({ checkUpdate = false } = {}) {
+  config = await api("/api/config");
+  config.accounts = (config.accounts || []).map((account) => ({
+    ...account,
+    _draft: false,
+  }));
+  shopMetaCache.clear();
+  renderConfig();
+  loadAllPlanAddresses();
+  loadDevice();
+  loadDesktopInfo();
+  if (checkUpdate) {
+    updatePageChecked = true;
+    checkForUpdate({ silent: true });
+  } else {
+    loadUpdateStatus({ triggerAutoCheck: true });
+  }
+}
+
+function renderConfig() {
+  $("scheduleEnable").checked = Boolean(config.schedule?.enable ?? true);
+  $("scheduleTime").value = config.schedule?.time || "09:00";
+  $("scheduleJitter").value = config.schedule?.jitter_minutes ?? 45;
+  $("runOnStart").checked = Boolean(config.schedule?.run_on_start ?? false);
+
+  // 任务开关都在「任务配置」的弹窗里，这里刷新按钮和（如果开着的）弹窗内容
+  renderTaskButtons();
+  renderGames();
+  renderCloudGames();
+  renderBbsForums();
+  updateTaskDependencyState();
+  renderTaskModalBody();
+  renderAccounts();
+  renderShopConfig();
+}
+
+function renderGames() {
+  const host = $("gameChips");
+  if (!host) return;
+  const enabled = new Set(config.games?.enabled || []);
+  host.innerHTML = gameOptions
+    .map(
+      ([key, label]) => `
+        <label class="choice-toggle">
+          <input type="checkbox" data-game="${key}" ${enabled.has(key) ? "checked" : ""} />
+          <span>${label}</span>
+        </label>
+      `,
+    )
+    .join("");
+  updateTaskDependencyState();
+}
+
+function renderCloudGames() {
+  const host = $("cloudGameChips");
+  if (!host) return;
+  const enabled = new Set(config.cloud_games?.enabled || []);
+  host.innerHTML = cloudGameOptions
+    .map(([key, label, disabled, reason]) => {
+      const title = reason ? ` title="${escapeAttr(reason)}"` : "";
+      return `
+        <label class="choice-toggle ${disabled ? "is-disabled" : ""}"${title}>
+          <input type="checkbox" data-cloud-game="${key}" ${enabled.has(key) ? "checked" : ""} ${disabled ? 'data-cloud-game-disabled="1" disabled' : ""} />
+          <span>${label}</span>
+        </label>
+      `;
+    })
+    .join("");
+  updateTaskDependencyState();
+}
+
+function renderBbsForums() {
+  const host = $("bbsForumChips");
+  if (!host) return;
+  const enabled = new Set(
+      (config.bbs?.forums || defaultBbsForums).map((id) => String(id)),
+  );
+  host.innerHTML = bbsForumOptions
+      .map(
+          ([key, label]) => `
+        <label class="choice-toggle">
+          <input type="checkbox" data-bbs-forum="${key}" ${enabled.has(key) ? "checked" : ""} />
+          <span>${label}</span>
+        </label>
+      `,
+      )
+      .join("");
+  updateTaskDependencyState();
+}
+
+// 任务开关只在弹窗里存在；关掉对应开关时把下面的选项置灰
+function updateTaskDependencyState() {
+  const gameToggle = $("gameCheckin");
+  const cloudToggle = $("cloudGameCheckin");
+  const bbsToggle = $("bbsTasks");
+
+  if (gameToggle) {
+    setTaskGroupDisabled("gameTaskGroup", "[data-game]", !gameToggle.checked);
+  }
+  if (cloudToggle) {
+    setTaskGroupDisabled(
+      "cloudGameTaskGroup",
+      "[data-cloud-game]:not([data-cloud-game-disabled])",
+      !cloudToggle.checked,
+    );
+  }
+  if (bbsToggle) {
+    const smart = $("bbsSmartMode");
+    smart.disabled = !bbsToggle.checked;
+    setTaskGroupDisabled(
+      "bbsTaskChoices",
+      "input",
+      !bbsToggle.checked || smart.checked,
+    );
+    $("bbsTaskChoices").classList.toggle("is-smart", smart.checked);
+    $("bbsModeNote").textContent = smart.checked
+      ? "按每个国服账号的进度执行未完成的任务，可在上方选择版块。"
+      : "按手动勾选的选项执行米游币任务。";
+    // 看帖 / 点赞 / 分享也要用版块列表，所以只要米游币任务开着就显示
+    $("bbsForumChips")?.classList.toggle("is-hidden", !bbsToggle.checked);
+    setTaskGroupDisabled("bbsForumChips", "[data-bbs-forum]", !bbsToggle.checked);
+    const state = taskModalEl?.querySelector("[data-task-modal-state]");
+    if (state) {
+      const count = $("bbsForumChips").querySelectorAll("input:checked").length;
+      state.textContent = bbsToggle.checked ? bbsStateText(smart.checked, count) : "已关闭";
+    }
+  }
+}
+
+function setTaskGroupDisabled(groupId, selector, disabled) {
+  const group = $(groupId);
+  if (!group) return;
+  group.classList.toggle("is-disabled", disabled);
+  group.querySelectorAll(selector).forEach((input) => {
+    input.disabled = disabled;
+  });
+}
+
+function taskModuleLabel(kind) {
+  const item = taskModules.find(([key]) => key === kind);
+  return item ? item[1] : kind;
+}
+
+function taskModuleEnabled(kind) {
+  if (kind === "game") return Boolean(config.features?.game_checkin ?? true);
+  if (kind === "cloud") {
+    return Boolean(config.features?.cloud_game_checkin ?? false);
+  }
+  return Boolean(config.features?.bbs_tasks ?? false);
+}
+
+function taskModuleStateText(kind) {
+  if (!taskModuleEnabled(kind)) return "已关闭";
+  if (kind === "game") {
+    return `已启用 · ${(config.games?.enabled || []).length} 个游戏`;
+  }
+  if (kind === "cloud") {
+    return `已启用 · ${(config.cloud_games?.enabled || []).length} 个云游戏`;
+  }
+  const forums = (config.bbs?.forums || defaultBbsForums).length;
+  return bbsStateText(config.bbs?.smart_mode !== false, forums);
+}
+
+function bbsStateText(smart, count) {
+  return `${smart ? "智能模式" : "手动模式"} · ${count} 个版块`;
+}
+
+function renderTaskButtons() {
+  const host = $("taskButtons");
+  if (!host) return;
+  host.innerHTML = taskModules
+    .map(([kind, label]) => {
+      const classes = ["choice-button"];
+      if (taskModuleEnabled(kind)) classes.push("is-on");
+      return `
+        <button class="${classes.join(" ")}" type="button" data-open-task="${kind}" title="配置${escapeAttr(label)}">
+          <span class="choice-button-name">${escapeHtml(label)}</span>
+          <span class="choice-button-state">${taskModuleStateText(kind)}</span>
+        </button>
+      `;
+    })
+    .join("");
+  host.querySelectorAll("[data-open-task]").forEach((button) => {
+    button.addEventListener("click", () => openTaskModal(button.dataset.openTask));
+  });
+}
+
+// 只有点遮罩本身才关：在输入框里按下、拖到遮罩上松手也会触发 click，那样会丢掉已填的内容
+function closeOnBackdropClick(overlay, close) {
+  let pressedOnBackdrop = false;
+  overlay.addEventListener("mousedown", (event) => {
+    pressedOnBackdrop = event.target === overlay;
+  });
+  overlay.addEventListener("click", (event) => {
+    if (pressedOnBackdrop && event.target === overlay) close();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 任务配置弹窗：游戏社区签到 / 云游戏签到 / 米游币任务
+// ---------------------------------------------------------------------------
+function openTaskModal(kind) {
+  if (!kind) return;
+  if (taskModalEl) closeTaskModal();
+  taskModalKind = kind;
+  const label = taskModuleLabel(kind);
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.innerHTML = `
+    <div class="modal-card choice-dialog task-modal-dialog" data-task-kind="${escapeAttr(kind)}" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+      <div class="modal-head">
+        <div>
+          <strong id="taskModalTitle">${escapeHtml(label)}</strong>
+          <p data-task-modal-state>${taskModuleStateText(kind)}</p>
+        </div>
+        <button class="ghost icon-only" type="button" data-task-modal-close title="关闭">
+          <svg><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="choice-modal-body" data-task-modal-body></div>
+      <div class="modal-actions">
+        <button class="ghost" type="button" data-task-modal-close>取消</button>
+        <button class="primary" type="button" data-task-modal-save>
+          <svg><use href="#i-save"></use></svg>
+          <span>保存</span>
+        </button>
+      </div>
+    </div>
+  `;
+  const toast = document.querySelector(".toast");
+  document.body.insertBefore(overlay, toast || null);
+  taskModalEl = overlay;
+  closeOnBackdropClick(overlay, closeTaskModal);
+  overlay.querySelectorAll("[data-task-modal-close]").forEach((button) => {
+    button.addEventListener("click", () => closeTaskModal());
+  });
+  overlay.querySelector("[data-task-modal-save]").addEventListener("click", () => {
+    saveTaskModal().catch((error) => showToast(error.message));
+  });
+  // 开关一动，下面的选项立刻跟着置灰 / 显示
+  overlay.addEventListener("change", () => updateTaskDependencyState());
+  document.addEventListener("keydown", taskModalKeydown);
+  renderTaskModalBody();
+}
+
+function taskModalKeydown(event) {
+  if (event.key === "Escape") closeTaskModal();
+}
+
+function closeTaskModal() {
+  if (!taskModalEl) return;
+  document.removeEventListener("keydown", taskModalKeydown);
+  taskModalEl.remove();
+  taskModalEl = null;
+  taskModalKind = null;
+}
+
+function renderTaskModalBody() {
+  if (!taskModalKind || !taskModalEl) return;
+  const kind = taskModalKind;
+  const body = taskModalEl.querySelector("[data-task-modal-body]");
+  if (!body) return;
+  const state = taskModalEl.querySelector("[data-task-modal-state]");
+  if (state) state.textContent = taskModuleStateText(kind);
+
+  if (kind === "game") {
+    body.innerHTML = `
+      <label class="check-row">
+        <input id="gameCheckin" type="checkbox" ${taskModuleEnabled("game") ? "checked" : ""} />
+        <span>启用游戏社区签到</span>
+      </label>
+      <div class="task-group" id="gameTaskGroup">
+        <div class="choice-toggles cols-3" id="gameChips"></div>
+      </div>
+      <p class="task-note">勾选需要执行游戏社区签到的游戏；未勾选的游戏会自动跳过。</p>
+    `;
+    renderGames();
+    return;
+  }
+  if (kind === "cloud") {
+    body.innerHTML = `
+      <label class="check-row">
+        <input id="cloudGameCheckin" type="checkbox" ${taskModuleEnabled("cloud") ? "checked" : ""} />
+        <span>启用云游戏签到</span>
+      </label>
+      <div class="task-group" id="cloudGameTaskGroup">
+        <div class="choice-toggles cols-3" id="cloudGameChips"></div>
+      </div>
+      <p class="task-note">在账号卡片的「云游戏凭证」中勾选对应游戏，凭证会通过米游社登录自动获取与刷新。</p>
+    `;
+    renderCloudGames();
+    return;
+  }
+  body.innerHTML = `
+    <div class="check-row bbs-controls">
+      <label>
+        <input id="bbsTasks" type="checkbox" ${taskModuleEnabled("bbs") ? "checked" : ""} />
+        <span>启用米游币任务</span>
+      </label>
+      <label class="bbs-switch">
+        <span>智能模式</span>
+        <input id="bbsSmartMode" type="checkbox" role="switch" aria-describedby="bbsModeNote" ${config.bbs?.smart_mode !== false ? "checked" : ""} />
+      </label>
+    </div>
+    <div class="task-group" id="bbsTaskGroup">
+      <div class="choice-toggles cols-4" id="bbsTaskChoices">
+        <label class="choice-toggle">
+          <input id="bbsCheckin" type="checkbox" ${config.bbs?.checkin !== false ? "checked" : ""} />
+          <span>社区签到</span>
+        </label>
+        <label class="choice-toggle">
+          <input id="bbsRead" type="checkbox" ${config.bbs?.read ? "checked" : ""} />
+          <span>看帖</span>
+        </label>
+        <label class="choice-toggle">
+          <input id="bbsLike" type="checkbox" ${config.bbs?.like ? "checked" : ""} />
+          <span>点赞</span>
+        </label>
+        <label class="choice-toggle">
+          <input id="bbsShare" type="checkbox" ${config.bbs?.share ? "checked" : ""} />
+          <span>分享</span>
+        </label>
+      </div>
+      <div class="choice-toggles cols-3" id="bbsForumChips"></div>
+    </div>
+    <p class="task-note" id="bbsModeNote"></p>
+  `;
+  renderBbsForums();
+}
+
+function checkedInputValues(selector, read) {
+  return Array.from(document.querySelectorAll(`${selector}:checked`)).map(read);
+}
+
+async function saveTaskModal() {
+  if (!taskModalKind || !taskModalEl) return;
+  const kind = taskModalKind;
+  const label = taskModuleLabel(kind);
+  const before = JSON.parse(
+    JSON.stringify({
+      features: config.features || {},
+      games: config.games || {},
+      cloud_games: config.cloud_games || {},
+      bbs: config.bbs || {},
+    }),
+  );
+  config.features = { ...(config.features || {}) };
+  config.games = { ...(config.games || {}) };
+  config.cloud_games = { ...(config.cloud_games || {}) };
+  config.bbs = { ...(config.bbs || {}) };
+  if (kind === "game") {
+    config.features.game_checkin = Boolean($("gameCheckin")?.checked);
+    config.games.enabled = checkedInputValues(
+      "[data-game]",
+      (input) => input.dataset.game,
+    );
+  } else if (kind === "cloud") {
+    config.features.cloud_game_checkin = Boolean($("cloudGameCheckin")?.checked);
+    config.cloud_games.enabled = checkedInputValues(
+      "[data-cloud-game]",
+      (input) => input.dataset.cloudGame,
+    );
+  } else {
+    config.features.bbs_tasks = Boolean($("bbsTasks")?.checked);
+    config.bbs.smart_mode = $("bbsSmartMode").checked;
+    config.bbs.checkin = Boolean($("bbsCheckin")?.checked);
+    config.bbs.read = Boolean($("bbsRead")?.checked);
+    config.bbs.like = Boolean($("bbsLike")?.checked);
+    config.bbs.share = Boolean($("bbsShare")?.checked);
+    config.bbs.forums = checkedInputValues(
+      "[data-bbs-forum]",
+      (input) => Number(input.dataset.bbsForum),
+    );
+  }
+  try {
+    await autoSaveConfig();
+  } catch (error) {
+    config.features = before.features;
+    config.games = before.games;
+    config.cloud_games = before.cloud_games;
+    config.bbs = before.bbs;
+    showToast(error.message);
+    return;
+  }
+  closeTaskModal();
+  renderTaskButtons();
+  showToast(`${label} 已保存`);
+}
+
+// 账号列表有高度上限，展开或编辑的卡片可能被截断，这里把它滚到完整可见
+function revealAccount(index) {
+  const row = document.querySelector(`.account-row[data-index="${index}"]`);
+  const list = row?.closest(".acc-list");
+  if (!list) return;
+  const rowRect = row.getBoundingClientRect();
+  const listRect = list.getBoundingClientRect();
+  const inset = 3; // 与 .acc-list 的内边距一致，别让卡片阴影贴边被裁
+  const above = rowRect.top - listRect.top - inset;
+  const below = rowRect.bottom - listRect.bottom + inset;
+  // 卡片比列表还高时，以顶边为准
+  if (above < 0 || rowRect.height + inset * 2 > listRect.height) list.scrollTop += above;
+  else if (below > 0) list.scrollTop += below;
+}
+
+const accountBalances = new Map();
+let balanceTasksRunning = false;
+
+function refreshAccountBalances() {
+  accountBalances.clear();
+  loadAccountBalances();
+}
+
+function loadAccountBalances() {
+  document.querySelectorAll("[data-balance-uid]").forEach(async (label) => {
+    const uid = label.dataset.balanceUid;
+    if (!accountBalances.has(uid)) {
+      const request = api(`/api/account/points?uid=${encodeURIComponent(uid)}`)
+        .then(shopBalance)
+        .catch(() => null);
+      accountBalances.set(uid, request);
+    }
+    const request = accountBalances.get(uid);
+    const balance = await request;
+    if (accountBalances.get(uid) === request) label.textContent = `米游币 ${balance ?? "—"}`;
+  });
+}
+
+function renderAccounts() {
+  const accounts = config.accounts || [];
+  const cards = accounts
+    .map((account, index) => accountCard(account, index))
+    .join("");
+  // 账号多了只在列表里滚动，「添加账号」放在列表外面，始终固定在底部
+  const scrollable = accounts.length > ACCOUNTS_VISIBLE ? " is-scrollable" : "";
+  // 重绘会重置列表的滚动位置，先记下来，操作某个账号后不要跳回顶部
+  const previousScroll = document.querySelector("#accounts .acc-list")?.scrollTop || 0;
+  $("accounts").innerHTML = accounts.length
+    ? `<div class="acc-list${scrollable}">${cards}</div>
+       <button class="acc-add-card" type="button" data-add-account>
+         <svg><use href="#i-plus"></use></svg>
+         <span>添加账号</span>
+       </button>`
+    : `<div class="acc-empty">
+        <svg><use href="#i-user"></use></svg>
+        <strong>还没有账号</strong>
+        <span>使用米游社 App 扫码或手机验证码登录</span>
+        <button class="primary" type="button" data-add-account>
+          <svg><use href="#i-plus"></use></svg>
+          <span>添加账号</span>
+        </button>
+      </div>`;
+  const list = document.querySelector("#accounts .acc-list");
+  if (list && previousScroll) list.scrollTop = previousScroll;
+
+  document.querySelectorAll("[data-add-account]").forEach((button) => {
+    button.addEventListener("click", addAccount);
+  });
+  document.querySelectorAll("[data-login]").forEach((button) => {
+    button.addEventListener("click", () => {
+      showLoginMethods(Number(button.dataset.login)).catch((error) =>
+        showToast(error.message),
+      );
+    });
+  });
+  document.querySelectorAll("[data-edit-account]").forEach((button) => {
+    button.addEventListener("click", () => {
+      collectConfig();
+      editingAccountIndex = Number(button.dataset.editAccount);
+      renderAccounts();
+      const row = document.querySelector(
+        `.account-row[data-index="${editingAccountIndex}"]`,
+      );
+      row?.querySelector('[data-field="name"]')?.focus();
+      revealAccount(editingAccountIndex);
+    });
+  });
+  document.querySelectorAll("[data-toggle-cloud]").forEach((button) => {
+    button.addEventListener("click", () => {
+      collectConfig();
+      const index = Number(button.dataset.toggleCloud);
+      if (expandedCloudAccounts.has(index)) {
+        expandedCloudAccounts.delete(index);
+      } else {
+        expandedCloudAccounts.add(index);
+      }
+      renderAccounts();
+      revealAccount(index);
+    });
+  });
+  document.querySelectorAll("[data-cancel-account]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const index = Number(button.dataset.cancelAccount);
+      if (activeLoginIndex === index) {
+        await api("/api/login/cancel", { method: "POST", body: "{}" }).catch(() => {});
+        clearLoginCountdown();
+        localLoginPanel = null;
+        activeLoginIndex = null;
+        renderLoginSlot({ running: false, status: "idle" });
+      }
+      if (config.accounts[index]?._draft) {
+        config.accounts.splice(index, 1);
+        editingAccountIndex = null;
+        activeLoginIndex = null;
+        clearLoginCountdown();
+        localLoginPanel = null;
+        expandedCloudAccounts = shiftExpandedCloudAccounts(index);
+        renderAccounts();
+        renderLoginSlot({ running: false, status: "idle" });
+        return;
+      }
+      editingAccountIndex = null;
+      await loadConfig();
+    });
+  });
+  document.querySelectorAll("[data-save-account]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        editingAccountIndex = null;
+        await saveConfig("账号已保存");
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+  });
+  document.querySelectorAll("[data-remove]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const index = Number(button.dataset.remove);
+      if (activeLoginIndex === index) {
+        await api("/api/login/cancel", { method: "POST", body: "{}" }).catch(() => {});
+        clearLoginCountdown();
+        localLoginPanel = null;
+        activeLoginIndex = null;
+        renderLoginSlot({ running: false, status: "idle" });
+      }
+      const [removed] = config.accounts.splice(index, 1);
+      if (editingAccountIndex === index) editingAccountIndex = null;
+      if (editingAccountIndex !== null && editingAccountIndex > index)
+        editingAccountIndex -= 1;
+      expandedCloudAccounts = shiftExpandedCloudAccounts(index);
+      renderAccounts();
+      if (!removed?._draft) {
+        autoSaveConfig()
+          .then(refreshShopPlans)
+          .then(() => showToast("账号已删除"))
+          .catch((error) => showToast(error.message));
+      }
+    });
+  });
+  updateTaskDependencyState();
+  document.querySelectorAll(".acc-avatar.is-remote").forEach(bindAvatarFallback);
+  loadAccountAvatars();
+  loadAccountBalances();
+}
+
+// 米游社头像加载失败（被拦、链接失效）就退回默认头像，下次重绘也不再用这个地址
+function bindAvatarFallback(img) {
+  img.addEventListener(
+    "error",
+    () => {
+      delete accountAvatars[img.dataset.avatarUid];
+      img.classList.remove("is-remote");
+      img.src = DEFAULT_AVATAR;
+    },
+    { once: true },
+  );
+}
+
+// 头像只是装饰：取不到就一直用默认头像，不提示、不重试
+async function loadAccountAvatars() {
+  try {
+    const keys = (config?.accounts || [])
+      .filter((account) => account.stuid)
+      .map(avatarKey)
+      .filter((key) => /^\d+$/.test(key) && !(key in accountAvatars) && !avatarRequested.has(key));
+    if (!keys.length) return;
+    keys.forEach((key) => avatarRequested.add(key));
+    const data = await api(`/api/account/avatars?uids=${keys.join(",")}`);
+    Object.assign(accountAvatars, data.avatars || {});
+    applyAccountAvatars();
+  } catch {
+    // 保持默认头像
+  }
+}
+
+// 异步取回头像后就地换图，不重绘账号列表，免得打断正在进行的编辑或登录
+function applyAccountAvatars() {
+  (config.accounts || []).forEach((account, index) => {
+    const key = avatarKey(account);
+    const url = accountAvatars[key];
+    const img = document.querySelector(`.account-row[data-index="${index}"] .acc-avatar`);
+    if (!url || !img || img.classList.contains("is-remote")) return;
+    img.dataset.avatarUid = key;
+    img.classList.add("is-remote");
+    img.src = url;
+    bindAvatarFallback(img);
+  });
+}
+
+// 账号 UID 即头像缓存键
+function avatarKey(account) {
+  return String(account?.stuid || "");
+}
+
+// 登录成功后清掉这张卡片记住的头像，随后的重绘会重新取一次
+// （换了账号、上次没取到、或者之前根本没登录）
+function forgetAccountAvatar(account) {
+  const key = avatarKey(account);
+  if (!key) return;
+  delete accountAvatars[key];
+  avatarRequested.delete(key);
+  accountBalances.delete(key);
+}
+
+function accountCard(account, index) {
+  const editing = editingAccountIndex === index;
+  const loggedIn = Boolean(account.stuid);
+  const avatarUrl = loggedIn ? accountAvatars[avatarKey(account)] || "" : "";
+  const cloudCount = accountCloudCount(account);
+  const cloudOpen = expandedCloudAccounts.has(index);
+  const nameField = editing
+    ? `<input class="acc-edit-input" data-field="name" type="text" maxlength="10" placeholder="最多 10 字" value="${escapeAttr(account.name || "")}" />`
+    : `<span class="acc-name-text">${escapeHtml(accountLabel(account))}</span>
+       <input data-field="name" type="hidden" value="${escapeAttr(account.name || "")}" />`;
+  const cloudChip = `<span class="acc-chip ${cloudCount ? "on" : ""}" data-cloud-chip="${index}">
+         <svg><use href="#i-cloud"></use></svg>${cloudCount ? `云游戏 ${cloudCount}/2` : "云游戏未勾选"}
+       </span>`;
+  const loginHint = "点「登录方式」扫码或验证码登录";
+  // 编辑态还没有登录按钮，只留名字长度提示；登录引导等保存后再出现
+  const balanceChip = loggedIn
+    ? `<span class="acc-chip" data-balance-uid="${escapeAttr(account.stuid)}">米游币 …</span>`
+    : "";
+  const meta = loggedIn
+    ? `<span class="acc-uid">UID ${escapeHtml(account.stuid)}</span>${balanceChip}${cloudChip}`
+    : editing
+      ? ""
+      : `<span>还没有登录，${loginHint}</span>`;
+  const loginLabel = loggedIn ? "刷新登录" : "登录方式";
+  const cloudButton = `<button class="ghost ${cloudOpen || cloudCount ? "is-active" : ""}" type="button" data-toggle-cloud="${index}" title="云游戏签到">
+         <svg><use href="#i-cloud"></use></svg>
+         <span>云游戏凭证</span>
+       </button>`;
+  const actions = editing
+    ? `<span class="spacer"></span>
+       <button class="ghost" type="button" data-cancel-account="${index}">
+         <svg><use href="#i-x"></use></svg>
+         <span>取消</span>
+       </button>
+       <button class="primary" type="button" data-save-account="${index}">
+         <svg><use href="#i-save"></use></svg>
+         <span>保存</span>
+       </button>`
+    : `<button class="${loggedIn ? "ghost" : "primary"}" type="button" data-login="${index}">
+         <svg><use href="#i-phone"></use></svg>
+         <span>${loginLabel}</span>
+       </button>
+       ${cloudButton}
+       <span class="spacer"></span>
+       <button class="ghost icon-only" type="button" data-edit-account="${index}" title="编辑账号名">
+         <svg><use href="#i-edit"></use></svg>
+       </button>
+       <button class="ghost icon-only danger" type="button" data-remove="${index}" title="删除账号">
+         <svg><use href="#i-trash"></use></svg>
+       </button>`;
+
+  return `
+    <article class="account-row acc-card ${editing ? "is-editing" : ""}" data-index="${index}" data-draft="${account._draft ? "1" : "0"}">
+      <div class="acc-head">
+        <img class="acc-avatar${loggedIn ? "" : " is-empty"}${avatarUrl ? " is-remote" : ""}" src="${escapeAttr(avatarUrl || DEFAULT_AVATAR)}" ${avatarUrl ? `data-avatar-uid="${escapeAttr(avatarKey(account))}" ` : ""}referrerpolicy="no-referrer" alt="" width="44" height="44" />
+        <div class="acc-body">
+          <div class="acc-name">
+            ${nameField}
+            <span class="acc-pill ${loggedIn ? "ok" : "off"}">${loggedIn ? "已登录" : "未登录"}</span>
+            ${account._draft ? `<span class="acc-pill draft">未保存</span>` : ""}
+          </div>
+          ${meta ? `<div class="acc-meta">${meta}</div>` : ""}
+          ${editing ? `<div class="acc-hint">最多 10 个字，仅用于本地显示</div>` : ""}
+        </div>
+      </div>
+      <div class="acc-actions">${actions}</div>
+      <input data-field="stuid" type="hidden" value="${escapeAttr(account.stuid || "")}" />
+      <input data-field="stoken" type="hidden" value="${escapeAttr(account.stoken || "")}" />
+      <input data-field="mid" type="hidden" value="${escapeAttr(account.mid || "")}" />
+      <textarea class="hidden-field" data-field="cookie">${escapeHtml(account.cookie || "")}</textarea>
+      ${accountCloudGameFields(account, index)}
+      <div class="account-login-slot" data-login-slot="${index}"></div>
+    </article>
+  `;
+}
+
+function accountCloudEnabled(account) {
+  const raw = account?.cloud_games?.enabled;
+  if (!Array.isArray(raw)) return [];
+  return ["genshin", "zzz"].filter((key) => raw.includes(key));
+}
+
+function accountCloudCount(account) {
+  return accountCloudEnabled(account).length;
+}
+
+function accountCloudGameFields(account, index) {
+  const enabled = new Set(accountCloudEnabled(account));
+  if (!expandedCloudAccounts.has(index)) {
+    return accountCloudGameHiddenFields(enabled);
+  }
+  const toggles = cloudGameOptions
+    .map(([key, label, disabled, reason]) => {
+      const title = reason ? ` title="${escapeAttr(reason)}"` : "";
+      const checked = !disabled && enabled.has(key);
+      return `
+        <label class="choice-toggle ${disabled ? "is-disabled" : ""}"${title}>
+          <input type="checkbox" data-account-cloud-game="${key}" ${checked ? "checked" : ""} ${disabled ? 'data-cloud-game-disabled="1" disabled' : "data-autosave"} />
+          <span>${label}</span>
+        </label>
+      `;
+    })
+    .join("");
+  return `
+    <div class="account-cloud">
+      <div class="account-subhead">
+        <strong>云游戏签到</strong>
+        <small>使用米游社登录自动获取并刷新凭证</small>
+      </div>
+      <div class="choice-toggles cols-3">${toggles}</div>
+    </div>
+  `;
+}
+
+function accountCloudGameHiddenFields(enabled) {
+  return `
+    <input data-account-cloud-enabled="genshin" type="hidden" value="${enabled.has("genshin") ? "1" : "0"}" />
+    <input data-account-cloud-enabled="zzz" type="hidden" value="${enabled.has("zzz") ? "1" : "0"}" />
+  `;
+}
+
+function syncAccountCloudBadge(row) {
+  if (!row) return;
+  const index = Number(row.dataset.index);
+  const count = collectAccountCloudGames(row).enabled.length;
+  const chip = row.querySelector(`[data-cloud-chip="${index}"]`);
+  if (chip) {
+    chip.classList.toggle("on", count > 0);
+    chip.innerHTML = `<svg><use href="#i-cloud"></use></svg>${count ? `云游戏 ${count}/2` : "云游戏未勾选"}`;
+  }
+  const button = row.querySelector(`[data-toggle-cloud="${index}"]`);
+  if (button) {
+    button.classList.toggle("is-active", expandedCloudAccounts.has(index) || count > 0);
+  }
+}
+
+function shiftExpandedCloudAccounts(removedIndex) {
+  const shifted = new Set();
+  expandedCloudAccounts.forEach((index) => {
+    if (index < removedIndex) shifted.add(index);
+    if (index > removedIndex) shifted.add(index - 1);
+  });
+  return shifted;
+}
+
+function collectConfig() {
+  config.schedule = {
+    enable: $("scheduleEnable").checked,
+    time: $("scheduleTime").value || "09:00",
+    jitter_minutes: Number($("scheduleJitter").value || 0),
+    run_on_start: $("runOnStart").checked,
+  };
+  // 任务开关和游戏 / 版块选择都在「任务配置」弹窗里保存时写回，这里保持内存值
+  config.features = config.features || {};
+  config.games = config.games || {};
+  config.cloud_games = config.cloud_games || {};
+  config.bbs = { ...(config.bbs || {}) };
+  // 推送功能已移除：普通配置保存不再携带 push 字段
+  delete config.push;
+  // 验证码识别模块已移除：普通配置保存不再携带 captcha 字段
+  delete config.captcha;
+  const updateCheckEl = $("updateCheckOnStart");
+  const updateIntervalEl = $("updateCheckInterval");
+  if (updateCheckEl || updateIntervalEl) {
+    config.update = {
+      check_on_start: updateCheckEl ? Boolean(updateCheckEl.checked) : Boolean(config.update?.check_on_start ?? true),
+      check_interval_hours: normalizedUpdateInterval(
+        updateIntervalEl ? updateIntervalEl.value : config.update?.check_interval_hours,
+      ),
+    };
+  } else if (config.update) {
+    // 更新配置只保留 Release 契约的两项，顺手清掉后端迁移时可能残留的旧字段
+    config.update = {
+      check_on_start: Boolean(config.update.check_on_start ?? true),
+      check_interval_hours: normalizedUpdateInterval(config.update.check_interval_hours),
+    };
+  }
+  config.shop_exchange = collectShopExchange();
+  config.accounts = Array.from(document.querySelectorAll(".account-row")).map(
+    (row) => {
+      const item = {};
+      row.querySelectorAll("[data-field]").forEach((field) => {
+        item[field.dataset.field] = field.value.trim();
+      });
+      item.cloud_games = collectAccountCloudGames(row);
+      item.name = (item.name || "").slice(0, 10);
+      item._draft = row.dataset.draft === "1";
+      return item;
+    },
+  );
+  // desktop 只通过 /api/desktop/settings 保存；普通配置保存沿用当前（backend 返回/桌面设置同步后）的值，不能丢失
+  if (config.desktop && typeof config.desktop === "object") {
+    config.desktop = { ...config.desktop };
+  }
+  return config;
+}
+
+function collectAccountCloudGames(row) {
+  const checkboxes = Array.from(
+    row.querySelectorAll("[data-account-cloud-game]:not([data-cloud-game-disabled])"),
+  );
+  if (checkboxes.length > 0) {
+    return {
+      enabled: checkboxes
+        .filter((field) => field.checked)
+        .map((field) => field.dataset.accountCloudGame),
+    };
+  }
+  const enabled = [];
+  row.querySelectorAll("[data-account-cloud-enabled]").forEach((field) => {
+    if (field.value === "1") {
+      enabled.push(field.dataset.accountCloudEnabled);
+    }
+  });
+  return { enabled };
+}
+
+function timestampToLocalInput(value) {
+  const timestamp = Number(value || 0);
+  if (!timestamp) return "";
+  const date = new Date((timestamp + 8 * 60 * 60) * 1000);
+  const pad = (item) => String(item).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+function localInputToTimestamp(value) {
+  if (!value) return 0;
+  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!match) return 0;
+  const [, year, month, day, hour, minute, second] = match;
+  const timestamp = Date.UTC(
+    Number(year),
+    Number(month) - 1,
+    Number(day),
+    Number(hour) - 8,
+    Number(minute),
+    Number(second || 0),
+  );
+  if (!Number.isFinite(timestamp)) return 0;
+  const result = Math.floor(timestamp / 1000);
+  const expected = `${year}-${month}-${day}T${hour}:${minute}:${second || "00"}`;
+  return timestampToLocalInput(result) === expected ? result : 0;
+}
+
+function timestampToIso(value) {
+  const timestamp = Number(value || 0);
+  return timestamp ? timestampToBeijingText(timestamp) : "";
+}
+
+function timestampToBeijingText(value) {
+  const timestamp = Number(value || 0);
+  if (!timestamp) return "";
+  const date = new Date((timestamp + 8 * 60 * 60) * 1000);
+  const pad = (item) => String(item).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+function serverConfig({ includeDrafts = true } = {}) {
+  collectConfig();
+  const payload = JSON.parse(JSON.stringify(config));
+  payload.accounts = (payload.accounts || [])
+    .filter((account) => includeDrafts || !account._draft)
+    .map(({ _draft, ...account }) => account);
+  // 保持 desktop 原样提交（后端不信任页面 desktop，只认专用接口，但这里不能丢弃）
+  if (config.desktop && typeof config.desktop === "object") {
+    payload.desktop = { ...config.desktop };
+  }
+  return payload;
+}
+
+function validateUniqueAccountUids(accounts) {
+  const seen = new Map();
+  accounts.forEach((account, index) => {
+    const uid = String(account.stuid || "").trim();
+    if (!uid) return;
+    if (seen.has(uid)) {
+      throw new Error(`UID ${uid} 已存在，不能重复添加同一账号`);
+    }
+    seen.set(uid, index);
+  });
+}
+
+async function saveConfig(message = "配置已保存") {
+  const payload = serverConfig({ includeDrafts: true });
+  validateUniqueAccountUids(payload.accounts || []);
+  await enqueueConfigSave(payload);
+  showToast(message);
+  if (!isSavingConfig) await loadConfig();
+}
+
+// 账号变动后服务端会重新绑定兑换计划（下标重算、账号已删除的计划停用），这里把结果同步回界面
+async function refreshShopPlans() {
+  const latest = await api("/api/config");
+  config.shop_exchange = latest.shop_exchange;
+  renderShopConfig();
+}
+
+let configSaveQueue = Promise.resolve();
+let configSavePending = 0;
+function autoSaveConfig() {
+  const payload = serverConfig({ includeDrafts: false });
+  validateUniqueAccountUids(payload.accounts || []);
+  return enqueueConfigSave(payload);
+}
+function enqueueConfigSave(payload) {
+  const revision = shopRevision;
+  configSavePending += 1;
+  isSavingConfig = true;
+  // 按页面操作顺序保存，防止较早的请求晚到，把后一次编辑覆盖掉。
+  const request = configSaveQueue.catch(() => {}).then(() => api("/api/config", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  })).then(() => { shopSavedRevision = Math.max(shopSavedRevision, revision); });
+  configSaveQueue = request;
+  return request.finally(() => {
+    configSavePending -= 1;
+    isSavingConfig = configSavePending > 0;
+    updateShopSelection();
+  });
+}
+
+function scheduleAutoSave() {
+  if (!config) return;
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    autoSaveConfig()
+      .then(() => showToast("配置已更新"))
+      .catch((error) => showToast(error.message));
+  }, 450);
+}
+
+async function refreshStatus() {
+  const status = await api("/api/status");
+  const scheduler = status.scheduler || {};
+  const exchangeScheduler = status.exchange_scheduler || {};
+  const shopExchange = status.shop_exchange || null;
+  const tasksRunning = Boolean(scheduler.running || exchangeScheduler.running_count);
+  if (balanceTasksRunning && !tasksRunning) {
+    refreshAccountBalances();
+  }
+  balanceTasksRunning = tasksRunning;
+  const login = status.login || {};
+  const logs = status.logs || [];
+  const accounts = config?.accounts || [];
+  const loggedIn = accounts.filter((account) => account.stuid).length;
+  $("accountMetric").textContent = `${loggedIn}/${accounts.length}`;
+  $("scheduleMetric").textContent = scheduler.running
+    ? "执行中"
+    : scheduler.enabled
+      ? "已启用"
+      : "已关闭";
+  $("nextRun").textContent = formatTime(scheduler.next_run);
+  $("lastResult").textContent = latestResultText(scheduler, login, logs);
+
+  receiveShopStatus(exchangeScheduler, shopExchange);
+  updateLogs(logs);
+  if (status.update) {
+    syncUpdateFromStatus(status.update);
+  }
+
+  if (login.running) {
+    clearLoginCountdown();
+    localLoginPanel = null;
+    activeLoginIndex = login.account_index ?? activeLoginIndex;
+  }
+  renderLoginSlot(login);
+  $("runBtn").disabled = Boolean(scheduler.running);
+  document.querySelectorAll("[data-login]").forEach((button) => {
+    button.disabled = Boolean(login.running);
+  });
+  if (login.status === "success" && lastLoginStatus !== "success") {
+    clearLoginCountdown();
+    localLoginPanel = null;
+    showToast(login.message || "登录成功");
+    // 扫码登录也走同一条路：先让这张卡片的头像失效，重绘时重新取
+    const loginIndex = login.account_index ?? activeLoginIndex;
+    forgetAccountAvatar({
+      stuid: login.account_data?.stuid || accounts[loginIndex]?.stuid,
+    });
+    if (login.draft) {
+      applyDraftLogin(login);
+      activeLoginIndex = null;
+    } else {
+      activeLoginIndex = null;
+      await loadConfig();
+    }
+  }
+  lastLoginStatus = login.status || "";
+  observeCheckinForStarPrompt(scheduler);
+}
+
+function isEditingShopConfig() {
+  const active = document.activeElement;
+  return Boolean(
+    active?.matches?.(
+      "#shopEnable, #shopRetrySeconds, #shopRetryInterval",
+    ),
+  );
+}
+
+function renderLoginSlot(login, options = {}) {
+  const hasServerPanel = Boolean(login.running || login.qr || login.status === "error");
+  if (!hasServerPanel && localLoginPanel && !options.forceLocal) {
+    const existingSlot = document.querySelector(
+      `[data-login-slot="${localLoginPanel.account_index}"]`,
+    );
+    if (existingSlot?.dataset.localLoginPanel === "1") {
+      return;
+    }
+  }
+  document.querySelectorAll("[data-login-slot]").forEach((slot) => {
+    slot.innerHTML = "";
+    slot.classList.remove("active");
+    delete slot.dataset.localLoginPanel;
+    delete slot.dataset.localLoginMode;
+  });
+  if (!hasServerPanel && localLoginPanel) {
+    const slot = document.querySelector(
+      `[data-login-slot="${localLoginPanel.account_index}"]`,
+    );
+    if (slot) renderLocalLoginPanel(slot, localLoginPanel);
+    return;
+  }
+  if (!hasServerPanel) {
+    return;
+  }
+  const index = login.account_index ?? activeLoginIndex ?? -1;
+  const slot = document.querySelector(`[data-login-slot="${index}"]`);
+  if (!slot) return;
+
+  // 当登录失败且不在运行状态时，5秒后自动折叠
+  if (login.status === "error" && !login.running) {
+    if (loginErrorCollapseTimer) clearTimeout(loginErrorCollapseTimer);
+    loginErrorCollapseTimer = setTimeout(() => {
+      activeLoginIndex = null;
+      renderLoginSlot({ running: false, status: "idle" });
+      loginErrorCollapseTimer = null;
+    }, 5000);
+  } else if (loginErrorCollapseTimer) {
+    clearTimeout(loginErrorCollapseTimer);
+    loginErrorCollapseTimer = null;
+  }
+
+  slot.classList.add("active");
+  if (login.qr) {
+    slot.innerHTML = `
+      <div class="inline-login">
+        <button type="button" class="qr-refresh-btn" title="点击刷新二维码">
+          <img src="${login.qr}" alt="米游社扫码登录二维码" />
+          <span class="qr-refresh-hint">点击刷新</span>
+        </button>
+        <p>${escapeHtml(login.message || "等待扫码确认")}</p>
+      </div>
+    `;
+    slot.querySelector(".qr-refresh-btn")?.addEventListener("click", refreshLoginQr);
+  } else {
+    slot.innerHTML = `
+      <div class="inline-login pending">
+        <div class="qr-loading"></div>
+        <p>${escapeHtml(login.message || loginStatusText(login.status || "starting"))}</p>
+      </div>
+    `;
+  }
+}
+
+function renderLocalLoginPanel(slot, panel) {
+  slot.classList.add("active");
+  slot.dataset.localLoginPanel = "1";
+  slot.dataset.localLoginMode = panel.mode || "";
+  if (panel.mode === "methods") {
+    slot.innerHTML = `
+      <div class="inline-login login-method-panel">
+        <div class="login-method-actions">
+          <button class="ghost" type="button" data-login-method-captcha>
+            <svg><use href="#i-phone"></use></svg>
+            <span>验证码登录</span>
+          </button>
+          <button class="ghost" type="button" data-login-method-scan>
+            <svg><use href="#i-qr"></use></svg>
+            <span>扫码登录</span>
+          </button>
+          <button class="ghost" type="button" data-login-panel-close>取消</button>
+        </div>
+      </div>
+    `;
+    slot
+      .querySelector("[data-login-method-captcha]")
+      ?.addEventListener("click", () => showCaptchaLogin(panel.account_index));
+    slot
+      .querySelector("[data-login-method-scan]")
+      ?.addEventListener("click", () =>
+        confirmScanLogin(panel.account_index).catch((error) =>
+          showToast(error.message),
+        ),
+      );
+    slot
+      .querySelector("[data-login-panel-close]")
+      ?.addEventListener("click", resetLoginPanel);
+    return;
+  }
+  const busy = Boolean(panel.sending || panel.verifying);
+  const countdown = Number(panel.countdown || 0);
+  const canVerify = Boolean(panel.action_type && !busy);
+  const sendDisabled = busy || countdown > 0;
+  const message = panel.message
+    ? `<p class="login-panel-message ${panel.error ? "error" : ""}" data-login-panel-message>${escapeHtml(panel.message)}</p>`
+    : "";
+  slot.innerHTML = `
+    <div class="inline-login captcha-login-panel">
+      <div class="captcha-login-fields">
+        <input data-login-phone="${panel.account_index}" type="tel" inputmode="numeric" placeholder="手机号" value="${escapeAttr(panel.phone || "")}" autocomplete="tel" ${busy || panel.action_type ? "disabled" : ""} />
+        <div class="captcha-code-row">
+          <input data-login-captcha="${panel.account_index}" type="text" inputmode="numeric" placeholder="验证码" value="${escapeAttr(panel.captcha || "")}" autocomplete="one-time-code" ${panel.action_type && !busy ? "" : "disabled"} />
+          <button class="ghost" type="button" data-login-send-captcha="${panel.account_index}" ${sendDisabled ? "disabled" : ""}>
+            <svg><use href="#i-phone"></use></svg>
+            <span>${loginSendButtonText(panel)}</span>
+          </button>
+        </div>
+      </div>
+      <div class="captcha-login-actions">
+        <button class="primary" type="button" data-login-submit-captcha="${panel.account_index}" ${canVerify ? "" : "disabled"}>
+          <svg><use href="#i-save"></use></svg>
+          <span>${panel.verifying ? "登录中" : "登录"}</span>
+        </button>
+        <button class="ghost" type="button" data-login-panel-close ${busy ? "disabled" : ""}>取消</button>
+      </div>
+      ${message}
+    </div>
+  `;
+  slot
+    .querySelector("[data-login-phone]")
+    ?.addEventListener("input", (event) => {
+      if (!localLoginPanel) return;
+      localLoginPanel.phone = event.target.value;
+      if (localLoginPanel.action_type) {
+        localLoginPanel.action_type = "";
+        localLoginPanel.message = "";
+      }
+    });
+  slot
+    .querySelector("[data-login-captcha]")
+    ?.addEventListener("input", (event) => {
+      if (localLoginPanel) localLoginPanel.captcha = event.target.value;
+    });
+  slot
+    .querySelector("[data-login-captcha]")
+    ?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        submitCaptchaLogin(panel.account_index).catch((error) =>
+          showToast(error.message),
+        );
+      }
+    });
+  slot
+    .querySelector("[data-login-send-captcha]")
+    ?.addEventListener("click", () =>
+      sendCaptchaLogin(panel.account_index).catch((error) =>
+        showToast(error.message),
+      ),
+    );
+  slot
+    .querySelector("[data-login-submit-captcha]")
+    ?.addEventListener("click", () =>
+      submitCaptchaLogin(panel.account_index).catch((error) =>
+        showToast(error.message),
+      ),
+    );
+  slot
+    .querySelector("[data-login-panel-close]")
+    ?.addEventListener("click", resetLoginPanel);
+}
+
+function updateLogs(logs) {
+  const logBox = $("logs");
+  const wasPinned = logsPinnedToBottom || isScrolledNearBottom(logBox);
+  const nextText = logs.join("\n");
+  if (logBox.textContent !== nextText) {
+    logBox.textContent = nextText;
+    if (wasPinned) {
+      requestAnimationFrame(() => scrollLogsToBottom());
+    }
+  }
+}
+
+function scrollLogsToBottom() {
+  const logBox = $("logs");
+  logBox.scrollTop = logBox.scrollHeight;
+  logsPinnedToBottom = true;
+}
+
+function isScrolledNearBottom(element) {
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= 24;
+}
+
+async function showLoginMethods(accountIndex) {
+  collectConfig();
+  const account = config.accounts[accountIndex];
+  if (!account) {
+    throw new Error("请先添加账号");
+  }
+  clearLoginCountdown();
+  lastLoginStatus = "";
+  activeLoginIndex = accountIndex;
+  localLoginPanel = { account_index: accountIndex, mode: "methods" };
+  renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+}
+
+function showCaptchaLogin(accountIndex) {
+  clearLoginCountdown();
+  localLoginPanel = {
+    account_index: accountIndex,
+    mode: "captcha",
+    phone: "",
+    captcha: "",
+    action_type: "",
+    countdown: 0,
+    message: "",
+    error: false,
+  };
+  activeLoginIndex = accountIndex;
+  renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+  document.querySelector(`[data-login-phone="${accountIndex}"]`)?.focus();
+}
+
+function resetLoginPanel() {
+  clearLoginCountdown();
+  localLoginPanel = null;
+  activeLoginIndex = null;
+  renderLoginSlot({ running: false, status: "idle" });
+}
+
+function loginSendButtonText(panel) {
+  const countdown = Number(panel.countdown || 0);
+  if (panel.sending) return "发送中";
+  if (countdown > 0) return `${countdown}s`;
+  return panel.action_type ? "重发" : "发送验证码";
+}
+
+function parseLoginCountdown(value) {
+  const seconds = Number.parseInt(String(value || ""), 10);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+}
+
+function clearLoginCountdown() {
+  if (loginCountdownTimer) {
+    clearInterval(loginCountdownTimer);
+    loginCountdownTimer = null;
+  }
+}
+
+function startLoginCountdown(accountIndex, seconds) {
+  clearLoginCountdown();
+  const panel = localLoginPanel;
+  if (!panel || panel.account_index !== accountIndex) return;
+  panel.countdown = Math.max(Number(seconds || 0), 0);
+  updateLoginCountdownView(panel);
+  if (panel.countdown <= 0) return;
+  loginCountdownTimer = setInterval(() => {
+    const activePanel = localLoginPanel;
+    if (!activePanel || activePanel.account_index !== accountIndex) {
+      clearLoginCountdown();
+      return;
+    }
+    activePanel.countdown = Math.max(Number(activePanel.countdown || 0) - 1, 0);
+    if (activePanel.countdown <= 0) {
+      activePanel.message = "验证码已发送，可重新发送";
+      updateLoginCountdownView(activePanel);
+      clearLoginCountdown();
+      return;
+    }
+    updateLoginCountdownView(activePanel);
+  }, 1000);
+}
+
+function updateLoginCountdownView(panel) {
+  const button = document.querySelector(
+    `[data-login-send-captcha="${panel.account_index}"]`,
+  );
+  if (button) {
+    button.disabled =
+      Boolean(panel.sending || panel.verifying) || Number(panel.countdown || 0) > 0;
+    const label = button.querySelector("span");
+    if (label) label.textContent = loginSendButtonText(panel);
+  }
+  const message = document.querySelector("[data-login-panel-message]");
+  if (message && !panel.error) {
+    message.textContent =
+      Number(panel.countdown || 0) > 0
+        ? `验证码已发送，${panel.countdown}s 后可重发`
+        : panel.message || "";
+  }
+}
+
+async function confirmScanLogin(accountIndex) {
+  clearLoginCountdown();
+  localLoginPanel = null;
+  await startLogin(accountIndex);
+}
+
+function isAigisRequired(error) {
+  return error?.code === "aigis_required" && error.aigis;
+}
+
+const loadedScripts = new Map();
+
+function loadScriptOnce(src) {
+  if (loadedScripts.has(src)) return loadedScripts.get(src);
+  const promise = new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) existing.remove();
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("安全验证脚本加载失败"));
+    };
+    document.head.appendChild(script);
+  });
+  loadedScripts.set(src, promise);
+  // 加载失败不缓存 rejection，否则网络恢复后重试会永远失败，只能刷新页面。
+  promise.catch(() => {
+    if (loadedScripts.get(src) === promise) loadedScripts.delete(src);
+  });
+  return promise;
+}
+
+async function completeAigisChallenge(rawAigis) {
+  const aigis =
+    typeof rawAigis === "string" ? JSON.parse(rawAigis) : rawAigis || {};
+  const data =
+    typeof aigis.data === "string" ? JSON.parse(aigis.data) : aigis.data || {};
+  await loadScriptOnce("https://static.geetest.com/static/js/gt.0.4.9.js");
+  await loadScriptOnce("https://static.geetest.com/v4/gt4.js");
+  const validate = await showGeetestDialog(data, { aigis });
+  return `${aigis.session_id};${base64Json(validate)}`;
+}
+
+function base64Json(value) {
+  return btoa(unescape(encodeURIComponent(JSON.stringify(value))));
+}
+
+function showGeetestDialog(data, options = {}) {
+  const aigis = options.aigis || {};
+  const title = String(options.title || "安全验证");
+  const subtitle = String(options.subtitle || "请完成验证后继续登录");
+  return new Promise((resolve, reject) => {
+    const boxId = `geetestBox${Date.now()}`;
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.innerHTML = `
+      <div class="modal-card geetest-dialog" role="dialog" aria-modal="true" aria-labelledby="geetestDialogTitle" aria-describedby="geetestDialogDesc" tabindex="-1">
+        <div class="modal-head">
+          <div>
+            <strong id="geetestDialogTitle">${escapeHtml(title)}</strong>
+            <p id="geetestDialogDesc">${escapeHtml(subtitle)}</p>
+          </div>
+          <button class="ghost icon-only" type="button" data-geetest-cancel title="关闭">
+            <svg><use href="#i-x"></use></svg>
+          </button>
+        </div>
+        <div class="geetest-box" id="${boxId}"></div>
+      </div>
+    `;
+    document.body.insertBefore(overlay, document.querySelector(".toast"));
+    const shell = document.querySelector(".shell");
+    const previousFocus = document.activeElement;
+    let closed = false;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      overlay.remove();
+      document.removeEventListener("keydown", onKeydown, true);
+      if (shell) {
+        shell.inert = false;
+        shell.removeAttribute("aria-hidden");
+      }
+      if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === "function") {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+    const cancel = () => {
+      cleanup();
+      reject(new Error("安全验证已取消"));
+    };
+    const onKeydown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        overlay.querySelectorAll(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!overlay.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    if (shell) {
+      shell.inert = true;
+      shell.setAttribute("aria-hidden", "true");
+    }
+    document.addEventListener("keydown", onKeydown, true);
+    const closeButton = overlay.querySelector("[data-geetest-cancel]");
+    closeButton?.addEventListener("click", cancel);
+    closeButton?.focus({ preventScroll: true });
+
+    if (data.version !== "v4" && "challenge" in data) {
+      if (typeof window.initGeetest !== "function") {
+        cancel();
+        return;
+      }
+      window.initGeetest(
+        {
+          gt: data.gt,
+          challenge: data.challenge,
+          offline: false,
+          new_captcha: data.new_captcha ?? true,
+          product: "custom",
+          area: `#${boxId}`,
+          width: "250px",
+          https: true,
+        },
+        (captchaObj) => {
+          captchaObj.appendTo(`#${boxId}`);
+          captchaObj.onSuccess(() => {
+            const validate = captchaObj.getValidate();
+            if (!validate) return;
+            cleanup();
+            resolve(validate);
+          });
+          captchaObj.onClose(() => {
+            const validate = captchaObj.getValidate();
+            cleanup();
+            if (!validate) {
+              reject(new Error("安全验证已取消"));
+              return;
+            }
+            resolve(validate);
+          });
+        },
+      );
+      return;
+    }
+
+    const captchaId = data.captcha_id || data.gt;
+    if (typeof window.initGeetest4 !== "function" || !captchaId) {
+      cancel();
+      return;
+    }
+    const initOptions = {
+      captchaId,
+      riskType: data.risk_type || "",
+      product: "popup",
+      nextWidth: "250px",
+      lang: "zho",
+      https: true,
+      protocol: "https",
+    };
+    if (aigis.session_id) {
+      initOptions.userInfo = JSON.stringify({ session_id: aigis.session_id });
+    }
+    window.initGeetest4(
+      initOptions,
+      (captchaObj) => {
+        captchaObj.appendTo(`#${boxId}`);
+        captchaObj.onClose(cancel);
+        captchaObj.onSuccess(() => {
+          const validate = captchaObj.getValidate();
+          cleanup();
+          if (!validate) {
+            reject(new Error("安全验证失败"));
+            return;
+          }
+          resolve(validate);
+        });
+      },
+    );
+  });
+}
+
+async function sendCaptchaLogin(accountIndex) {
+  collectConfig();
+  const account = config.accounts[accountIndex];
+  const panel = localLoginPanel;
+  if (!account || !panel || panel.account_index !== accountIndex) {
+    throw new Error("请先选择验证码登录");
+  }
+  panel.phone = String(
+    document.querySelector(`[data-login-phone="${accountIndex}"]`)?.value ||
+      panel.phone ||
+      "",
+  ).trim();
+  panel.sending = true;
+  panel.error = false;
+  panel.message = "正在发送验证码";
+  renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+  try {
+    const response = await api("/api/login/captcha/send", {
+      method: "POST",
+      body: JSON.stringify({
+        account_index: accountIndex,
+        phone: panel.phone,
+        draft: Boolean(account._draft),
+        account: stripClientAccount(account),
+        aigis: panel.aigis || "",
+      }),
+    });
+    panel.sending = false;
+    panel.action_type = response.action_type || "";
+    panel.captcha = "";
+    panel.aigis = "";
+    const countdown = parseLoginCountdown(response.countdown) || 60;
+    panel.countdown = countdown;
+    panel.message = `验证码已发送，${countdown}s 后可重发`;
+    panel.error = false;
+    renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+    startLoginCountdown(accountIndex, countdown);
+    document.querySelector(`[data-login-captcha="${accountIndex}"]`)?.focus();
+    showToast("验证码已发送");
+  } catch (error) {
+    if (isAigisRequired(error)) {
+      panel.sending = false;
+      panel.error = false;
+      panel.message = "请完成安全验证";
+      renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+      panel.aigis = await completeAigisChallenge(error.aigis);
+      return sendCaptchaLogin(accountIndex);
+    }
+    panel.sending = false;
+    panel.countdown = 0;
+    panel.error = true;
+    panel.message = error.message || "发送验证码失败";
+    renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+    throw error;
+  }
+}
+
+async function submitCaptchaLogin(accountIndex) {
+  collectConfig();
+  const account = config.accounts[accountIndex];
+  const panel = localLoginPanel;
+  if (!account || !panel || panel.account_index !== accountIndex) {
+    throw new Error("请先选择验证码登录");
+  }
+  panel.phone = String(
+    document.querySelector(`[data-login-phone="${accountIndex}"]`)?.value ||
+      panel.phone ||
+      "",
+  ).trim();
+  panel.captcha = String(
+    document.querySelector(`[data-login-captcha="${accountIndex}"]`)?.value ||
+      panel.captcha ||
+      "",
+  ).trim();
+  if (!panel.action_type) {
+    throw new Error("请先发送短信验证码");
+  }
+  if (!panel.captcha) {
+    throw new Error("请输入短信验证码");
+  }
+  panel.verifying = true;
+  panel.error = false;
+  panel.message = "正在登录";
+  renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+  try {
+    const response = await api("/api/login/captcha/verify", {
+      method: "POST",
+      body: JSON.stringify({
+        account_index: accountIndex,
+        phone: panel.phone,
+        captcha: panel.captcha,
+        action_type: panel.action_type,
+        draft: Boolean(account._draft),
+        account: stripClientAccount(account),
+        aigis: panel.aigis || "",
+      }),
+    });
+    panel.aigis = "";
+    clearLoginCountdown();
+    localLoginPanel = null;
+    activeLoginIndex = null;
+    showToast(response.message || "登录成功");
+    forgetAccountAvatar({
+      stuid: response.account_data?.stuid || account.stuid,
+    });
+    if (response.draft) {
+      applyDraftLogin(response);
+    } else {
+      await loadConfig();
+    }
+    renderLoginSlot({ running: false, status: "idle" });
+  } catch (error) {
+    if (isAigisRequired(error)) {
+      panel.verifying = false;
+      panel.error = false;
+      panel.message = "请完成安全验证";
+      renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+      panel.aigis = await completeAigisChallenge(error.aigis);
+      return submitCaptchaLogin(accountIndex);
+    }
+    panel.verifying = false;
+    panel.error = true;
+    panel.message = error.message || "验证码登录失败";
+    renderLoginSlot({ running: false, status: "idle" }, { forceLocal: true });
+    throw error;
+  }
+}
+
+async function startLogin(accountIndex) {
+  collectConfig();
+  const account = config.accounts[accountIndex];
+  if (!account) {
+    throw new Error("请先添加账号");
+  }
+  lastLoginStatus = "";
+  activeLoginIndex = accountIndex;
+  clearLoginCountdown();
+  localLoginPanel = null;
+  renderLoginSlot({
+    running: true,
+    account_index: accountIndex,
+    status: "starting",
+    message: "正在生成二维码",
+  });
+  try {
+    await api("/api/login/start", {
+      method: "POST",
+      body: JSON.stringify({
+        account_index: accountIndex,
+        timeout: 180,
+        draft: Boolean(account._draft),
+        account: stripClientAccount(account),
+      }),
+    });
+    showToast("登录流程已启动");
+    await refreshStatus();
+  } catch (error) {
+    activeLoginIndex = null;
+    renderLoginSlot({});
+    throw error;
+  }
+}
+
+async function refreshLoginQr() {
+  const btn = document.querySelector(".qr-refresh-btn");
+  if (!btn || btn.classList.contains("is-refreshing")) return;
+  btn.classList.add("is-refreshing");
+  btn.innerHTML = `<div class="qr-loading"></div><span class="qr-refresh-hint">刷新中…</span>`;
+  btn.disabled = true;
+  try {
+    await api("/api/login/refresh", { method: "POST", body: "{}" });
+  } catch (error) {
+    showToast("刷新失败: " + error.message);
+  }
+}
+
+async function runNow() {
+  await autoSaveConfig();
+  await api("/api/run", { method: "POST", body: "{}" });
+  showToast("任务已启动");
+  await refreshStatus();
+}
+
+function addAccount() {
+  collectConfig();
+  config.accounts.push(emptyAccount(nextAccountName()));
+  editingAccountIndex = config.accounts.length - 1;
+  renderAccounts();
+  const row = document.querySelector(
+    `.account-row[data-index="${editingAccountIndex}"]`,
+  );
+  row?.querySelector('[data-field="name"]')?.focus();
+  revealAccount(editingAccountIndex);
+}
+
+function emptyAccount(name) {
+  return {
+    name,
+    cookie: "",
+    stuid: "",
+    stoken: "",
+    mid: "",
+    cloud_games: emptyAccountCloudGames(),
+    _draft: true,
+  };
+}
+
+function emptyAccountCloudGames() {
+  return { enabled: [] };
+}
+
+function nextAccountName() {
+  const names = new Set(
+    (config.accounts || []).map((account) => account.name).filter(Boolean),
+  );
+  for (let index = 1; index < 1000; index += 1) {
+    const name = `账号${index}`;
+    if (!names.has(name)) return name;
+  }
+  return "账号";
+}
+
+function stripClientAccount(account) {
+  const { _draft, ...payload } = account || {};
+  return payload;
+}
+
+function applyDraftLogin(login) {
+  collectConfig();
+  const index = login.account_index ?? activeLoginIndex;
+  const account = config.accounts[index];
+  const accountData = login.account_data || {};
+  if (!account || !account._draft || !accountData.stuid) {
+    return;
+  }
+  Object.assign(account, {
+    cookie: accountData.cookie || "",
+    stuid: accountData.stuid || "",
+    stoken: accountData.stoken || "",
+    mid: accountData.mid || "",
+    _draft: true,
+  });
+  editingAccountIndex = index;
+  renderAccounts();
+  const row = document.querySelector(`.account-row[data-index="${index}"]`);
+  row?.querySelector('[data-field="name"]')?.focus();
+  revealAccount(index);
+}
+
+function accountLabel(account) {
+  return account.name || account.stuid || "未命名账号";
+}
+
+function latestResultText(scheduler, login, logs) {
+  if (scheduler.running) return "正在签到";
+  if (scheduler.last_error) return "任务失败";
+  const latest = [...logs].reverse().find((line) => {
+    return /任务汇总|签到汇总|签到成功|社区任务结束|获得|任务执行完成|登录成功|失败|触发验证码/.test(
+      line,
+    );
+  });
+  if (latest) {
+    if (latest.includes("云游戏成功项")) return "云游戏成功";
+    if (latest.includes("云游戏失败项")) return "云游戏部分失败";
+    if (latest.includes("游戏社区成功项") || latest.includes("游戏成功项"))
+      return "社区签到成功";
+    if (latest.includes("游戏社区失败项") || latest.includes("游戏失败项"))
+      return "社区部分失败";
+    if (latest.includes("米游币任务汇总")) {
+      const points = latest.match(/实际已获得\s*([^，\s]+)/);
+      return points ? `米游币 ${points[1]}` : "米游币完成";
+    }
+    if (latest.includes("云游戏签到汇总"))
+      return latest.includes("失败 0") ? "云游戏成功" : "云游戏部分失败";
+    if (
+      latest.includes("游戏社区签到汇总") ||
+      latest.includes("游戏签到汇总")
+    ) {
+      return latest.includes("失败 0") ? "社区签到成功" : "社区部分失败";
+    }
+    if (latest.includes("社区任务结束")) {
+      const points = latest.match(/今日已得\s*([^，\s]+)/);
+      return points ? `米游币 ${points[1]}` : "米游币完成";
+    }
+    if (latest.includes("签到成功")) return "签到成功";
+    if (latest.includes("任务执行完成")) return "任务完成";
+    if (latest.includes("登录成功")) return "登录成功";
+    if (latest.includes("触发验证码")) return "需要验证";
+    if (latest.includes("失败")) return "任务失败";
+    if (latest.includes("获得")) return "奖励已获取";
+  }
+  if (login.status && login.status !== "idle")
+    return loginStatusText(login.status);
+  if (scheduler.last_run) return "任务完成";
+  return "-";
+}
+
+function loginStatusText(status) {
+  const labels = {
+    starting: "生成二维码",
+    waiting: "等待扫码",
+    exchanging: "换取凭证",
+    success: "登录成功",
+    error: "登录失败",
+  };
+  return labels[status] || status;
+}
+
+function formatTime(value) {
+  if (!value) return "-";
+  return value.replace("T", " ");
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
+const VIEW_ORDER = ["dashboard", "shop", "note"];
+const VIEW_LEAVE_MS = 130;
+const VIEW_ENTER_MS = 320;
+const VIEW_ANIM_CLASSES = [
+  "is-leaving-forward",
+  "is-leaving-backward",
+  "is-entering-forward",
+  "is-entering-backward",
+];
+let viewSwitchSeq = 0;
+let viewLeaveTimer = 0;
+let viewEnterTimer = 0;
+
+function prefersReducedMotion() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+  );
+}
+
+function clearViewAnimClasses(panel) {
+  panel?.classList?.remove?.(...VIEW_ANIM_CLASSES);
+}
+
+function updateViewSwitchControls(targetView) {
+  document.querySelectorAll(".view-switch").forEach((switcher) => {
+    if (switcher.dataset) switcher.dataset.activeView = targetView;
+  });
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    const active = button.dataset.view === targetView;
+    button.classList.toggle("is-active", active);
+    button.setAttribute?.("aria-selected", active ? "true" : "false");
+  });
+}
+
+function applyViewState(targetView, { direction = "", animateEnter = false } = {}) {
+  const panels = Array.from(document.querySelectorAll("[data-view-panel]"));
+  let enteredPanel = null;
+  panels.forEach((panel) => {
+    clearViewAnimClasses(panel);
+    const isTarget = panel.dataset.viewPanel === targetView;
+    panel.classList.toggle("is-hidden", !isTarget);
+    if (isTarget) enteredPanel = panel;
+  });
+
+  document.querySelectorAll("[data-view-actions]").forEach((actions) => {
+    actions.classList.remove("is-view-actions-leave", "is-view-actions-enter");
+    const isTarget = actions.dataset.viewActions === targetView;
+    actions.classList.toggle("is-hidden", !isTarget);
+    if (isTarget && animateEnter) {
+      void actions.offsetWidth;
+      actions.classList.add("is-view-actions-enter");
+    }
+  });
+
+  if (animateEnter && enteredPanel && direction) {
+    // 强制重排，保证快速连续切换后重新触发进场曲线动画
+    void enteredPanel.offsetWidth;
+    enteredPanel.classList.add(`is-entering-${direction}`);
+    const seq = viewSwitchSeq;
+    const finishEnter = () => {
+      if (seq !== viewSwitchSeq) return;
+      viewEnterTimer = 0;
+      clearViewAnimClasses(enteredPanel);
+      document.querySelectorAll("[data-view-actions]").forEach((actions) => {
+        actions.classList.remove("is-view-actions-enter");
+      });
+      scheduleLogFit();
+    };
+    const onAnimEnd = (event) => {
+      if (event?.target && event.target !== enteredPanel) return;
+      enteredPanel.removeEventListener?.("animationend", onAnimEnd);
+      if (viewEnterTimer) {
+        clearTimeout(viewEnterTimer);
+        viewEnterTimer = 0;
+      }
+      finishEnter();
+    };
+    enteredPanel.addEventListener?.("animationend", onAnimEnd);
+    viewEnterTimer = setTimeout(() => {
+      enteredPanel.removeEventListener?.("animationend", onAnimEnd);
+      finishEnter();
+    }, VIEW_ENTER_MS + 60);
+  }
+
+  if (targetView === "shop") renderShopPlans(false);
+  if (targetView === "shop" && !shopGoods.length && !shopGoodsLoading) {
+    loadShopGoods().catch((error) => showToast(error.message));
+  }
+  if (targetView === "note") {
+    ensureNoteLoaded();
+    maybeAutoVerifyNote();
+    updateNoteLive();
+  }
+  if (targetView === "dashboard") updateNoteLive();
+  scheduleLogFit();
+}
+
+function switchView(view, { animate = true } = {}) {
+  const targetView = view || "dashboard";
+  const prevView = activeView;
+  const panels = Array.from(document.querySelectorAll("[data-view-panel]"));
+  const currentPanel = panels.find(
+    (panel) => !panel.classList?.contains?.("is-hidden"),
+  );
+  const targetPanel = panels.find(
+    (panel) => panel.dataset.viewPanel === targetView,
+  );
+  const isSameVisible =
+    prevView === targetView &&
+    currentPanel === targetPanel &&
+    !viewLeaveTimer;
+
+  activeView = targetView;
+  updateViewSwitchControls(targetView);
+
+  if (isSameVisible && currentPanel) {
+    return;
+  }
+
+  viewSwitchSeq += 1;
+  const seq = viewSwitchSeq;
+  if (viewLeaveTimer) {
+    clearTimeout(viewLeaveTimer);
+    viewLeaveTimer = 0;
+  }
+  if (viewEnterTimer) {
+    clearTimeout(viewEnterTimer);
+    viewEnterTimer = 0;
+  }
+
+  const canAnimate =
+    animate &&
+    !prefersReducedMotion() &&
+    typeof window !== "undefined" &&
+    currentPanel &&
+    targetPanel &&
+    currentPanel !== targetPanel;
+
+  if (!canAnimate) {
+    applyViewState(targetView, { animateEnter: false });
+    return;
+  }
+
+  const fromIdx = VIEW_ORDER.indexOf(currentPanel.dataset.viewPanel);
+  const toIdx = VIEW_ORDER.indexOf(targetView);
+  const direction = toIdx >= fromIdx ? "forward" : "backward";
+
+  panels.forEach(clearViewAnimClasses);
+  void currentPanel.offsetWidth;
+  currentPanel.classList.add(`is-leaving-${direction}`);
+
+  document.querySelectorAll("[data-view-actions]").forEach((actions) => {
+    actions.classList.remove("is-view-actions-enter", "is-view-actions-leave");
+    if (
+      !actions.classList?.contains?.("is-hidden") &&
+      actions.dataset.viewActions !== targetView
+    ) {
+      actions.classList.add("is-view-actions-leave");
+    }
+  });
+
+  const completeLeave = () => {
+    if (seq !== viewSwitchSeq) return;
+    viewLeaveTimer = 0;
+    if (typeof window !== "undefined" && window.scrollY > 0) {
+      window.scrollTo?.(0, 0);
+    }
+    applyViewState(targetView, { direction, animateEnter: true });
+  };
+
+  viewLeaveTimer = setTimeout(completeLeave, VIEW_LEAVE_MS);
+}
+
+// 左侧各栏的展开状态记在浏览器里；从没记过就保持 HTML 里默认展开的前两栏
+function readPanelState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PANEL_STATE_KEY) || "null");
+    return saved && typeof saved === "object" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePanelState(panels) {
+  const state = {};
+  panels.forEach((panel) => {
+    state[panel.dataset.panel] = panel.open;
+  });
+  try {
+    localStorage.setItem(PANEL_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // 隐私模式等拿不到存储时，只是不记忆
+  }
+}
+
+function initPanelState() {
+  const panels = Array.from(document.querySelectorAll("details.panel[data-panel]"));
+  const saved = readPanelState();
+  panels.forEach((panel) => {
+    const open = saved?.[panel.dataset.panel];
+    if (typeof open === "boolean") panel.open = open;
+    // 每次都按页面上所有栏的当前状态整体写入，恢复时触发的 toggle 也只会写回同样的值
+    panel.addEventListener("toggle", () => savePanelState(panels));
+  });
+}
+
+// 日志栏：页面滚动时贴在可视区右侧，高度实时补满到窗口底部（窄屏不处理）
+function fitLogPanel() {
+  const side = document.querySelector(".side-column");
+  if (!side) return;
+  if (window.innerWidth <= 860 || side.offsetParent === null) {
+    side.classList.remove("is-fitted");
+    side.style.removeProperty("height");
+    return;
+  }
+  const top = Math.max(side.getBoundingClientRect().top, LOG_PANEL_TOP);
+  side.style.height = `${Math.max(window.innerHeight - top - LOG_PANEL_GAP, 320)}px`;
+  side.classList.add("is-fitted");
+}
+
+function scheduleLogFit() {
+  if (logFitQueued || typeof requestAnimationFrame !== "function") return;
+  logFitQueued = true;
+  requestAnimationFrame(() => {
+    logFitQueued = false;
+    fitLogPanel();
+  });
+}
+function initSelectArrows() {
+  // 使用 mousedown 切换旋转状态（比 click 更早触发，且不会干扰下拉展开）
+  document.addEventListener('mousedown', function(e) {
+    const select = e.target.closest('select');
+    if (!select) return;
+    const wrapper = select.closest('.select-wrapper');
+    if (!wrapper) return;
+    // 阻止冒泡，避免外部点击监听误判
+    e.stopPropagation();
+    // 切换旋转状态
+    wrapper.classList.toggle('arrow-rotated');
+  });
+
+  // 选择选项后关闭下拉 → 恢复旋转状态
+  document.addEventListener('change', function(e) {
+    const select = e.target.closest('select');
+    if (!select) return;
+    const wrapper = select.closest('.select-wrapper');
+    if (!wrapper) return;
+    wrapper.classList.remove('arrow-rotated');
+  });
+
+  // 失去焦点时恢复（键盘操作或点击外部）
+  document.addEventListener('blur', function(e) {
+    const select = e.target.closest('select');
+    if (!select) return;
+    const wrapper = select.closest('.select-wrapper');
+    if (!wrapper) return;
+    // 延迟检查，让浏览器先完成焦点切换
+    setTimeout(() => {
+      if (!select.matches(':focus')) {
+        wrapper.classList.remove('arrow-rotated');
+      }
+    }, 10);
+  }, true); // 捕获阶段
+
+  // 点击页面空白处（非 select 区域）移除所有旋转状态
+  document.addEventListener('click', function(e) {
+    // 如果点击发生在 .select-wrapper 内部，则不处理（避免干扰）
+    if (e.target.closest('.select-wrapper')) return;
+    // 移除所有旋转类
+    document.querySelectorAll('.select-wrapper.arrow-rotated').forEach(w => {
+      w.classList.remove('arrow-rotated');
+    });
+  });
+}
+
+function injectArrowSymbol() {
+  if (document.querySelector('#arrow-down')) return;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.style.display = 'none';
+  const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'symbol');
+  symbol.id = 'arrow-down';
+  symbol.setAttribute('viewBox', '0 0 10 6');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M1 1l4 4 4-4');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.5');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke-linecap', 'round');
+  symbol.appendChild(path);
+  svg.appendChild(symbol);
+  document.body.prepend(svg);
+}
+
+// ---------------------------------------------------------------------------
+// 设备信息
+// ---------------------------------------------------------------------------
+const DEVICE_FP_TAGS = {
+  server: { tone: "ok", label: "服务器签发" },
+  imported: { tone: "ok", label: "真机导入" },
+};
+
+async function loadDevice() {
+  try {
+    deviceInfo = await api("/api/device");
+    deviceError = "";
+  } catch (error) {
+    deviceError = `设备信息读取失败：${error.message}`;
+  }
+  renderDevicePanel();
+}
+
+function deviceFpTag(info) {
+  if (!info.fp) return { tone: "warn", label: "未获取" };
+  return DEVICE_FP_TAGS[info.fp_source] || { tone: "warn", label: "来源不明" };
+}
+
+function formatDeviceTime(seconds) {
+  const value = Number(seconds);
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function deviceFpNote(info) {
+  if (!info.fp) {
+    return "还没有 device_fp：请求里不会带 x-rpc-device_fp（不会拿随机值冒充），可点「向服务器申请」，或在下方导入真机的。";
+  }
+  if (!info.trusted_fp) {
+    return "这枚 device_fp 来源不明（多半是旧版本随机生成的），下次任务会向服务器重新申请并替换；如果它是你自己填的真机值，请改用下方「导入」保留。";
+  }
+  const when = formatDeviceTime(info.fp_time);
+  return when ? `device_fp 取得于 ${when}。` : "";
+}
+
+function renderDevicePanel() {
+  const host = $("devicePanel");
+  if (!host) return;
+  const info = deviceInfo;
+  if (!info) {
+    host.innerHTML = `<p class="task-note">${escapeHtml(deviceError || "正在读取设备信息…")}</p>`;
+    return;
+  }
+  const tag = deviceFpTag(info);
+  const disabled = deviceBusy ? "disabled" : "";
+  const label = (task, idle, busy) => (deviceBusy === task ? busy : idle);
+  const system = info.os_version
+    ? `Android ${escapeHtml(info.os_version)}${info.sdk ? ` · SDK ${escapeHtml(info.sdk)}` : ""}`
+    : "-";
+  host.innerHTML = `
+    <div class="device-facts">
+      <div class="device-fact">
+        <span>设备</span>
+        <div>
+          <strong>${escapeHtml(info.name || info.model || "-")}</strong>
+          <em class="device-tag">${info.source === "imported" ? "真机导入" : "预设机型"}</em>
+          ${info.has_ua ? '<em class="device-tag ok">含真机 UA</em>' : ""}
+        </div>
+      </div>
+      <div class="device-fact"><span>系统</span><div>${system}</div></div>
+      <div class="device-fact"><span>device_id</span><code>${escapeHtml(info.id || "-")}</code></div>
+      <div class="device-fact">
+        <span>device_fp</span>
+        <div>
+          <code>${escapeHtml(info.fp || "-")}</code>
+          <em class="device-tag ${tag.tone}">${tag.label}</em>
+        </div>
+      </div>
+    </div>
+    <p class="task-note">${escapeHtml(deviceFpNote(info))}</p>
+    <div class="device-actions">
+      <button class="ghost" type="button" data-device-action="fp" ${disabled}>
+        <svg><use href="#i-refresh"></use></svg>
+        <span>${label("fp", "向服务器申请 fp", "申请中…")}</span>
+      </button>
+      <button class="ghost" type="button" data-device-action="reset" ${disabled}>
+        <svg><use href="#i-phone"></use></svg>
+        <span>${label("reset", "换一台虚拟设备", "生成中…")}</span>
+      </button>
+    </div>
+    <label class="device-import">
+      <span>导入真机信息</span>
+      <textarea
+        id="deviceImportText"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="粘贴米游社 App 请求的整段请求头、Copy as cURL，或含 device_id / device_fp 的 JSON"
+      >${escapeHtml(deviceImportDraft)}</textarea>
+    </label>
+    <p class="task-note">导入的 device_id、机型、系统版本、UA 会优先于预设使用；其中的 device_fp 视为可信，不会被覆盖。</p>
+    <div class="device-actions">
+      <button class="primary" type="button" data-device-action="import" ${disabled}>
+        <svg><use href="#i-save"></use></svg>
+        <span>${label("import", "导入", "导入中…")}</span>
+      </button>
+    </div>
+  `;
+}
+
+// 同一时间只做一件事；面板整块重绘，导入框里没提交的文字存在 deviceImportDraft 里
+async function runDeviceAction(task, work) {
+  if (deviceBusy) return;
+  deviceBusy = task;
+  renderDevicePanel();
+  try {
+    await work();
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    deviceBusy = "";
+    renderDevicePanel();
+  }
+}
+
+function requestDeviceFp() {
+  return runDeviceAction("fp", async () => {
+    const data = await api("/api/device/fp", { method: "POST", body: "{}" });
+    deviceInfo = data.device;
+    showToast("已向服务器申请到新的 device_fp");
+  });
+}
+
+function importDeviceInfo() {
+  const text = deviceImportDraft.trim();
+  if (!text) {
+    showToast("先粘贴要导入的内容");
+    return Promise.resolve();
+  }
+  return runDeviceAction("import", async () => {
+    const data = await api("/api/device/import", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    deviceInfo = data.device;
+    deviceImportDraft = "";
+    const changed = data.changed || [];
+    showToast(changed.length ? `已导入：${changed.join("、")}` : "导入的内容与当前设备一致，没有变化");
+  });
+}
+
+async function resetDevice() {
+  const model = await chooseDeviceResetModel();
+  if (model === null) return;
+  await runDeviceAction("reset", async () => {
+    const data = await api("/api/device/reset", {
+      method: "POST",
+      body: JSON.stringify({ model }),
+    });
+    deviceInfo = data.device;
+    renderDevicePanel();
+    // 新设备没有 fp，顺手申请；失败也不回滚，下次任务会再试
+    try {
+      const issued = await api("/api/device/fp", { method: "POST", body: "{}" });
+      deviceInfo = issued.device;
+      showToast(`已换成 ${deviceInfo.name}，并取得新的 device_fp`);
+    } catch (error) {
+      showToast(`已换成 ${deviceInfo.name}，但 device_fp 申请失败：${error.message}`);
+    }
+  });
+}
+
+// 选一台预设机型（空字符串 = 随机）；取消返回 null
+function chooseDeviceResetModel() {
+  const presets = deviceInfo?.presets || [];
+  const current = deviceInfo?.model || "";
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "modal-overlay";
+    overlay.innerHTML = `
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="deviceResetTitle">
+        <div class="modal-head">
+          <div>
+            <h2 id="deviceResetTitle">换一台虚拟设备</h2>
+            <p>会生成新的 device_id，旧的 device_fp 作废并重新申请；账号凭证不会被清除。</p>
+          </div>
+          <button class="ghost icon-only" type="button" data-modal-cancel title="关闭">
+            <svg><use href="#i-x"></use></svg>
+          </button>
+        </div>
+        <label>
+          <span>机型</span>
+          <div class="select-wrapper">
+            <select id="deviceResetModel">
+              <option value="">随机（从预设中任选）</option>
+              ${presets
+                .map(
+                  (preset) =>
+                    `<option value="${escapeAttr(preset.model)}">${escapeHtml(preset.label)}（Android ${escapeHtml(preset.os_version)}）${preset.model === current ? " · 当前" : ""}</option>`,
+                )
+                .join("")}
+            </select>
+            <svg class="select-arrow" width="12" height="8" aria-hidden="true">
+              <use href="#arrow-down"/>
+            </svg>
+          </div>
+        </label>
+        <div class="modal-actions">
+          <button class="ghost" type="button" data-modal-cancel>取消</button>
+          <button class="primary" type="button" data-modal-confirm>
+            <svg><use href="#i-phone"></use></svg>
+            <span>确认更换</span>
+          </button>
+        </div>
+      </div>
+    `;
+    document.body.insertBefore(overlay, document.querySelector(".toast"));
+    const select = overlay.querySelector("#deviceResetModel");
+    const finish = (value) => {
+      overlay.remove();
+      resolve(value);
+    };
+    overlay.querySelectorAll("[data-modal-cancel]").forEach((control) => {
+      control.addEventListener("click", () => finish(null));
+    });
+    overlay
+      .querySelector("[data-modal-confirm]")
+      ?.addEventListener("click", () => finish(select.value));
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) finish(null);
+    });
+    overlay.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") finish(null);
+    });
+    select.focus();
+  });
+}
+
+function bindDeviceEvents() {
+  document.addEventListener("click", (event) => {
+    const button = event.target?.closest?.("[data-device-action]");
+    if (!button || button.disabled) return;
+    const action = button.dataset.deviceAction;
+    if (action === "fp") requestDeviceFp();
+    else if (action === "import") importDeviceInfo();
+    else if (action === "reset") resetDevice();
+  });
+  document.addEventListener("input", (event) => {
+    if (event.target?.id === "deviceImportText") deviceImportDraft = event.target.value;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 版本检查与自动更新
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 桌面设置与「启动原神」
+// ---------------------------------------------------------------------------
+const DESKTOP_CLOSE_BEHAVIOR_OPTIONS = [
+  { value: "minimize_to_taskbar", label: "最小化到任务栏（默认）" },
+  { value: "minimize_to_tray", label: "最小化到系统托盘" },
+  { value: "exit", label: "直接退出程序" },
+];
+const DESKTOP_SAVE_LABEL = "保存桌面设置";
+
+function desktopErrorText(error, fallback = "操作失败，请稍后重试。") {
+  const raw = String(error?.message ?? "").trim();
+  if (!raw || /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed/i.test(raw)) {
+    return fallback;
+  }
+  return raw;
+}
+
+// 桌面设置由 /api/desktop/settings 单独写盘；同步回内存 config，避免后续 /api/config 保存把旧值带回去。
+function syncDesktopConfig(info) {
+  if (!config || !info || typeof info !== "object") return;
+  const closeBehavior = DESKTOP_CLOSE_BEHAVIOR_OPTIONS.some(
+    (item) => item.value === info.close_behavior,
+  )
+    ? info.close_behavior
+    : "minimize_to_taskbar";
+  config.desktop = {
+    ...(config.desktop || {}),
+    close_behavior: closeBehavior,
+    autostart: Boolean(info.autostart),
+    game_path: String(info.game_path ?? ""),
+  };
+}
+
+function updateLaunchButton() {
+  const button = $("launchGameBtn");
+  if (!button) return;
+  let disabled = launchingGame || desktopLoading;
+  let title = launchingGame ? "正在启动原神…" : "启动原神";
+  if (!desktopLoading && desktopInfo) {
+    if (desktopInfo.local === false) {
+      disabled = true;
+      title = "仅允许在运行 MoMoLauncher 的电脑上启动原神";
+    } else if (desktopInfo.exm_available === false) {
+      disabled = true;
+      title = "未找到 Ex_M 启动器（loader.release.exe），无法启动原神";
+    }
+  }
+  button.disabled = disabled;
+  button.classList.toggle("is-loading", launchingGame);
+  button.title = title;
+  button.setAttribute("aria-label", launchingGame ? "正在启动原神" : "启动原神");
+  const label = $("launchGameLabel");
+  if (label) label.textContent = launchingGame ? "启动中…" : "启动原神";
+}
+
+function stopGameStartPolling() {
+  if (gameStartPollTimer) {
+    clearTimeout(gameStartPollTimer);
+    gameStartPollTimer = 0;
+  }
+  gameStartPollSeq += 1;
+}
+
+// 点击启动后轮询原神进程；检测到已启动则调用桌面壳 API 自动最小化到任务栏。
+// 只在桌面窗口（有 pywebview API）中启动轮询；浏览器模式不尝试最小化。
+function startGameStartPolling() {
+  if (!window.pywebview?.api?.minimize_window) return;
+  stopGameStartPolling();
+  const seq = gameStartPollSeq;
+  const startedAt = Date.now();
+  const poll = async () => {
+    if (seq !== gameStartPollSeq) return;
+    try {
+      const data = await api("/api/desktop/game-status", { cache: "no-store" });
+      if (seq !== gameStartPollSeq) return;
+      if (data?.running) {
+        gameStartPollTimer = 0;
+        showToast("原神已启动，窗口已最小化到任务栏");
+        try {
+          await window.pywebview?.api?.minimize_window?.();
+        } catch {
+          // 最小化失败不影响已启动的游戏；窗口保持原样
+        }
+        return;
+      }
+    } catch {
+      // 单次检测失败不退出，继续轮询到超时
+    }
+    if (Date.now() - startedAt >= GAME_START_POLL_TIMEOUT) {
+      gameStartPollTimer = 0;
+      return;
+    }
+    gameStartPollTimer = setTimeout(poll, GAME_START_POLL_INTERVAL);
+  };
+  gameStartPollTimer = setTimeout(poll, GAME_START_POLL_INTERVAL);
+}
+
+async function launchGame() {
+  if (launchingGame) return;
+  if (desktopInfo && (desktopInfo.local === false || desktopInfo.exm_available === false)) return;
+  stopGameStartPolling();
+  launchingGame = true;
+  updateLaunchButton();
+  try {
+    const response = await api("/api/desktop/launch-game", {
+      method: "POST",
+      body: "{}",
+    });
+    showToast(response?.message || "正在启动原神…");
+    // ShellExecute/UAC 授权返回后开始检测原神进程；启动成功后自动最小化窗口。
+    startGameStartPolling();
+  } catch (error) {
+    stopGameStartPolling();
+    showToast(`启动原神失败：${desktopErrorText(error, "请稍后重试。")}`);
+  } finally {
+    launchingGame = false;
+    updateLaunchButton();
+  }
+}
+
+function renderDesktopSettings() {
+  const info = desktopInfo;
+  const loading = desktopLoading;
+  const editable = Boolean(info) && info.local !== false && !loading && !desktopSaving;
+  const draft = desktopDraft;
+
+  const host = $("desktopSettings");
+  if (host) host.setAttribute("aria-busy", loading ? "true" : "false");
+
+  const facts = $("desktopFacts");
+  if (facts) {
+    if (loading && !info) {
+      facts.innerHTML = `<span class="desktop-tag">正在读取桌面信息…</span>`;
+    } else if (!info) {
+      facts.innerHTML = `<span class="desktop-tag warn">桌面信息不可用</span>`;
+    } else {
+      const tags = [];
+      tags.push(
+        `<span class="desktop-tag ${info.local === false ? "warn" : "ok"}">${
+          info.local === false ? "仅本机可操作" : "本机可操作"
+        }</span>`,
+      );
+      tags.push(`<span class="desktop-tag">${info.desktop_mode ? "桌面版" : "浏览器版"}</span>`);
+      tags.push(
+        `<span class="desktop-tag ${info.exm_available ? "ok" : "warn"}">${
+          info.exm_available ? "Ex_M 已就绪" : "未找到 Ex_M"
+        }</span>`,
+      );
+      if (info.version) {
+        tags.push(`<span class="desktop-tag">v${escapeHtml(String(info.version).replace(/^v/i, ""))}</span>`);
+      }
+      facts.innerHTML = tags.join("");
+    }
+  }
+
+  const closeSelect = $("desktopCloseBehavior");
+  if (closeSelect) {
+    const options =
+      Array.isArray(info?.close_behavior_options) && info.close_behavior_options.length
+        ? info.close_behavior_options
+        : DESKTOP_CLOSE_BEHAVIOR_OPTIONS;
+    const signature = JSON.stringify(options.map((item) => [item.value, item.label]));
+    if (closeSelect.dataset.optionsSignature !== signature) {
+      closeSelect.innerHTML = options
+        .map(
+          (item) =>
+            `<option value="${escapeAttr(item.value)}">${escapeHtml(item.label || item.value)}</option>`,
+        )
+        .join("");
+      closeSelect.dataset.optionsSignature = signature;
+    }
+    const wantedClose = draft?.close_behavior ?? info?.close_behavior;
+    closeSelect.value = options.some((item) => item.value === wantedClose)
+      ? wantedClose
+      : "minimize_to_taskbar";
+    closeSelect.disabled = !editable;
+  }
+
+  const autoCheck = $("desktopAutostart");
+  const autoHint = $("desktopAutostartHint");
+  const autoSupported = Boolean(info?.autostart_supported);
+  if (autoCheck) {
+    autoCheck.checked = draft ? Boolean(draft.autostart) : Boolean(info?.autostart);
+    autoCheck.disabled = !editable || !autoSupported;
+  }
+  if (autoHint) {
+    autoHint.textContent = autoSupported ? "登录 Windows 后自动启动" : "安装版可用";
+  }
+
+  const gameInput = $("desktopGamePath");
+  if (gameInput) {
+    gameInput.value = draft ? String(draft.game_path ?? "") : String(info?.game_path ?? "");
+    gameInput.disabled = !editable;
+  }
+
+  const exmNote = $("desktopExmState");
+  if (exmNote) {
+    let text = "Ex_M 状态未知，请重新读取桌面信息。";
+    if (loading && !info) text = "正在读取 Ex_M 状态…";
+    else if (info?.exm_available) {
+      text = `Ex_M 启动器已就绪：${info.exm_loader || "loader.release.exe"}`;
+    } else if (info) {
+      text = `未找到 Ex_M 启动器（${info.exm_loader || "loader.release.exe"}）：「启动原神」暂不可用，请确认安装包完整。`;
+    }
+    exmNote.textContent = text;
+    exmNote.className = `desktop-exm-note${info ? (info.exm_available ? " ok" : " warn") : ""}`;
+  }
+
+  const saveBtn = $("desktopSaveBtn");
+  if (saveBtn) {
+    saveBtn.disabled = !editable;
+    saveBtn.classList.toggle("is-loading", desktopSaving);
+    saveBtn.title = info?.local === false ? "仅允许本机修改桌面设置" : "保存桌面设置";
+    const label = $("desktopSaveLabel");
+    if (label) label.textContent = desktopSaving ? "保存中…" : DESKTOP_SAVE_LABEL;
+  }
+
+  const retryBtn = $("desktopRetryBtn");
+  if (retryBtn) retryBtn.disabled = loading || desktopSaving;
+
+  const statusEl = $("desktopStatus");
+  if (statusEl) {
+    let message = "";
+    let tone = "";
+    if (loading && !info) {
+      message = "正在读取桌面设置…";
+    } else if (desktopLoadError) {
+      message = `读取桌面设置失败：${desktopLoadError}`;
+      tone = "error";
+    } else if (desktopSaveMessage?.text) {
+      message = desktopSaveMessage.text;
+      tone = desktopSaveMessage.tone || "";
+    } else if (info?.local === false) {
+      message = "当前不是本机访问：桌面设置与「启动原神」仅可在运行 MoMoLauncher 的电脑上操作。";
+      tone = "warn";
+    }
+    statusEl.textContent = message;
+    statusEl.className = `desktop-status${tone ? ` ${tone}` : ""}${message ? "" : " is-hidden"}`;
+  }
+}
+
+async function loadDesktopInfo() {
+  const seq = ++desktopInfoSeq;
+  desktopLoading = true;
+  desktopLoadError = "";
+  desktopSaveMessage = { tone: "", text: "" };
+  desktopDraft = null;
+  renderDesktopSettings();
+  updateLaunchButton();
+  try {
+    const data = await api("/api/desktop/info");
+    if (seq !== desktopInfoSeq) return;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("服务返回的桌面信息格式异常");
+    }
+    desktopInfo = data;
+    desktopLoading = false;
+    desktopLoadError = "";
+    syncDesktopConfig(desktopInfo);
+    renderDesktopSettings();
+    updateLaunchButton();
+  } catch (error) {
+    if (seq !== desktopInfoSeq) return;
+    desktopLoading = false;
+    desktopLoadError = desktopErrorText(error, "无法连接本地服务，请稍后重试。");
+    renderDesktopSettings();
+    updateLaunchButton();
+  }
+}
+
+async function saveDesktopSettings() {
+  if (desktopSaving || desktopLoading) return;
+  if (!desktopInfo) {
+    desktopSaveMessage = { tone: "error", text: "桌面信息尚未加载，请先点「重新读取」。" };
+    renderDesktopSettings();
+    return;
+  }
+  if (desktopInfo.local === false) {
+    desktopSaveMessage = { tone: "warn", text: "当前不是本机访问：桌面设置仅可在运行 MoMoLauncher 的电脑上修改。" };
+    renderDesktopSettings();
+    return;
+  }
+  // 只提交实际改动的字段：未改动的 game_path 不发送，避免空值/旧路径被后端校验拒绝。
+  const payload = {};
+  const closeValue = String($("desktopCloseBehavior")?.value || "");
+  if (closeValue && closeValue !== String(desktopInfo.close_behavior || "")) {
+    payload.close_behavior = closeValue;
+  }
+  if (desktopInfo.autostart_supported) {
+    const autoValue = Boolean($("desktopAutostart")?.checked);
+    if (autoValue !== Boolean(desktopInfo.autostart)) payload.autostart = autoValue;
+  }
+  const originalPath = String(desktopInfo.game_path ?? "").trim();
+  const nextPath = String($("desktopGamePath")?.value ?? "").trim();
+  if (nextPath !== originalPath) payload.game_path = nextPath;
+  if (!Object.keys(payload).length) {
+    desktopSaveMessage = { tone: "ok", text: "没有需要保存的改动。" };
+    renderDesktopSettings();
+    showToast("没有需要保存的改动");
+    return;
+  }
+  desktopSaving = true;
+  desktopSaveMessage = { tone: "", text: "" };
+  desktopDraft = {
+    close_behavior: closeValue,
+    autostart: Boolean($("desktopAutostart")?.checked),
+    game_path: String($("desktopGamePath")?.value ?? ""),
+  };
+  renderDesktopSettings();
+  try {
+    const data = await api("/api/desktop/settings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (data && typeof data === "object" && "close_behavior" in data && "exm_available" in data) {
+      desktopInfo = data;
+      syncDesktopConfig(desktopInfo);
+    } else {
+      await loadDesktopInfo();
+      if (desktopLoadError) throw new Error(desktopLoadError);
+    }
+    desktopSaving = false;
+    desktopDraft = null;
+    desktopSaveMessage = { tone: "ok", text: "桌面设置已保存" };
+    renderDesktopSettings();
+    updateLaunchButton();
+    showToast("桌面设置已保存");
+  } catch (error) {
+    desktopSaving = false;
+    desktopSaveMessage = { tone: "error", text: desktopErrorText(error, "保存失败，请稍后重试。") };
+    renderDesktopSettings();
+    updateLaunchButton();
+    showToast(desktopSaveMessage.text);
+  }
+}
+
+function bindDesktopEvents() {
+  $("launchGameBtn")?.addEventListener("click", () => {
+    launchGame();
+  });
+  $("desktopSaveBtn")?.addEventListener("click", () => {
+    saveDesktopSettings();
+  });
+  $("desktopRetryBtn")?.addEventListener("click", () => {
+    loadDesktopInfo();
+  });
+  $("desktopSettings")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target?.id === "desktopGamePath") {
+      event.preventDefault();
+      saveDesktopSettings();
+    }
+  });
+  renderDesktopSettings();
+  updateLaunchButton();
+}
+
+// ---------------------------------------------------------------------------
+// 版本检查与 GitHub Release 下载提示
+// ---------------------------------------------------------------------------
+function normalizedUpdateInterval(value) {
+  const raw = Number(value);
+  return Number.isFinite(raw) && raw >= 1 ? Math.min(168, Math.round(raw)) : 6;
+}
+
+function formatIsoTime(isoText) {
+  const text = String(isoText || "").trim();
+  if (!text) return "";
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime())) return text;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function updateVersionText(version) {
+  const text = String(version ?? "").trim();
+  if (!text) return "-";
+  return /^v/i.test(text) ? text : `v${text}`;
+}
+
+function updateReleaseKey(check) {
+  return String(check?.latest || check?.release_name || check?.html_url || check?.release_url || "").trim();
+}
+
+function updateDownloadUrl() {
+  const check = updateState?.check;
+  return String(
+    check?.download_url ||
+      check?.release_url ||
+      check?.html_url ||
+      updateState?.release_url ||
+      GITHUB_RELEASE_URL,
+  ).trim();
+}
+
+// 外部链接：桌面壳提供 pywebview.api.open_external 时优先走它，否则在新标签页打开。
+function openExternal(url) {
+  const target = String(url || "").trim();
+  if (!/^https?:\/\//i.test(target)) return false;
+  try {
+    const bridge = typeof window !== "undefined" ? window.pywebview?.api?.open_external : null;
+    if (typeof bridge === "function") {
+      const result = bridge(target);
+      if (result && typeof result.catch === "function") {
+        result.catch(() => showToast(`无法打开链接，请手动访问：${target}`));
+      }
+      return true;
+    }
+    if (typeof window !== "undefined" && typeof window.open === "function") {
+      window.open(target, "_blank", "noopener");
+      return true;
+    }
+  } catch {
+    // 回退到提示手动打开
+  }
+  showToast(`请手动在浏览器打开：${target}`);
+  return false;
+}
+
+function openUpdateDownload() {
+  openExternal(updateDownloadUrl());
+}
+
+function bindExternalLinks() {
+  document.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const link = event.target?.closest?.('a[href^="http://"], a[href^="https://"]');
+    if (!link) return;
+    event.preventDefault();
+    openExternal(link.href);
+  });
+}
+
+function readDismissedUpdateRelease() {
+  try {
+    return typeof localStorage !== "undefined"
+      ? String(localStorage.getItem(UPDATE_BANNER_DISMISS_KEY) || "").trim()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDismissedUpdateRelease(key) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (key) localStorage.setItem(UPDATE_BANNER_DISMISS_KEY, String(key));
+      else localStorage.removeItem(UPDATE_BANNER_DISMISS_KEY);
+    }
+  } catch {
+    // 无痕模式或存储受限时忽略
+  }
+}
+
+function updateReminderBanner() {
+  const banner = $("updateBanner");
+  if (!banner) return;
+  const check = updateState?.check || null;
+  const hasUpdate = Boolean(check?.has_update);
+  const releaseKey = updateReleaseKey(check);
+  const shouldShow = hasUpdate && (!releaseKey || readDismissedUpdateRelease() !== releaseKey);
+  banner.classList.toggle("is-hidden", !shouldShow);
+  scheduleLogFit();
+  if (!shouldShow) return;
+
+  const titleEl = $("updateBannerTitle");
+  const descEl = $("updateBannerDesc");
+  if (titleEl) {
+    titleEl.textContent = check?.latest
+      ? `发现新版本 ${updateVersionText(check.latest)}`
+      : "发现新版本";
+  }
+  if (descEl) {
+    const parts = [];
+    if (check?.current || updateState?.local?.version) {
+      parts.push(`当前 ${updateVersionText(check?.current || updateState?.local?.version)}`);
+    }
+    if (check?.release_name) parts.push(String(check.release_name));
+    if (check?.published_at) {
+      const published = formatIsoTime(check.published_at);
+      if (published) parts.push(`发布于 ${published}`);
+    }
+    if (!parts.length) parts.push("GitHub Release 已发布新版本，点击前往下载。");
+    descEl.textContent = parts.join(" · ");
+  }
+}
+
+function updateTopbarBadge() {
+  const badgeBtn = $("updateBadgeBtn");
+  const badgeText = $("updateBadgeText");
+  const summaryNote = $("updateSummaryNote");
+  const check = updateState?.check || null;
+  const hasUpdate = Boolean(check?.has_update);
+  const cfgUpdate = config?.update || updateState?.config || {};
+  const checkOnStart = Boolean(cfgUpdate.check_on_start ?? true);
+  const intervalHours = normalizedUpdateInterval(cfgUpdate.check_interval_hours ?? 6);
+  if (badgeBtn) badgeBtn.classList.toggle("is-hidden", !hasUpdate);
+  if (badgeBtn) {
+    badgeBtn.title = hasUpdate
+      ? `发现新版本 ${updateVersionText(check?.latest)}，点击查看更新`
+      : "发现新版本，点击查看更新";
+  }
+  if (badgeText && hasUpdate) {
+    badgeText.textContent = "新版本";
+  }
+  if (summaryNote) {
+    if (updateBusy === "check" || updateBusy === "auto-check" || updateState?.checking) {
+      summaryNote.textContent = "正在检查 GitHub Release…";
+    } else if (hasUpdate) {
+      summaryNote.textContent = `发现新版本 ${updateVersionText(check.latest)} · 点击查看并下载`;
+    } else if (updateError || updateState?.last_error || updateState?.status === "error") {
+      summaryNote.textContent = "检查更新失败，点击查看";
+    } else if (check) {
+      const current = updateVersionText(check.current || updateState?.local?.version);
+      summaryNote.textContent = checkOnStart
+        ? `已是最新 ${current} · 每 ${intervalHours} 小时自动检测`
+        : `已是最新 ${current}`;
+    } else {
+      summaryNote.textContent = checkOnStart
+        ? `每 ${intervalHours} 小时自动检测 Release 更新`
+        : "检测 GitHub Release 新版本并提示下载";
+    }
+  }
+  updateReminderBanner();
+}
+
+function startUpdateStatusPolling() {
+  if (updateStatusPollTimer) return;
+  updateStatusPollTimer = setInterval(async () => {
+    try {
+      const data = await api("/api/update/status");
+      updateState = data;
+      updateError = data?.last_error || "";
+      renderUpdatePanel();
+      updateTopbarBadge();
+      if (!data?.checking && updateBusy !== "check" && updateBusy !== "auto-check") {
+        stopUpdateStatusPolling();
+      }
+    } catch {
+      stopUpdateStatusPolling();
+    }
+  }, 1500);
+}
+
+function stopUpdateStatusPolling() {
+  if (updateStatusPollTimer) {
+    clearInterval(updateStatusPollTimer);
+    updateStatusPollTimer = 0;
+  }
+}
+
+function syncUpdateFromStatus(snapshot) {
+  if (!snapshot || typeof snapshot !== "object" || !updateState) return;
+  const prev = updateState;
+  const changed =
+    Boolean(prev.checking) !== Boolean(snapshot.checking) ||
+    String(prev.status || "") !== String(snapshot.status || "") ||
+    String(prev.message || "") !== String(snapshot.message || "") ||
+    String(prev.last_error || "") !== String(snapshot.last_error || "") ||
+    String(prev.next_check_at || "") !== String(snapshot.next_check_at || "") ||
+    JSON.stringify(prev.check || null) !== JSON.stringify(snapshot.check || null);
+  if (!changed) return;
+  updateState = {
+    ...prev,
+    ...snapshot,
+    local: snapshot.local || prev.local,
+    config: snapshot.config || prev.config,
+    check: snapshot.check !== undefined ? snapshot.check : prev.check,
+  };
+  if (updateState.checking && !updateBusy) startUpdateStatusPolling();
+  else if (!updateState.checking) stopUpdateStatusPolling();
+  renderUpdatePanel();
+  updateTopbarBadge();
+}
+
+async function triggerAutoUpdateCheck() {
+  if (updateBusy || updateState?.checking) return;
+  updateBusy = "auto-check";
+  renderUpdatePanel();
+  updateTopbarBadge();
+  try {
+    const data = await api("/api/update/check", {
+      method: "POST",
+      body: JSON.stringify({ auto: true }),
+    });
+    updateState = data;
+    updateError = data?.last_error || "";
+  } catch (error) {
+    // 页面进入时的静默自动检查失败不弹 toast 打扰用户，仅在面板/摘要中保留提示
+    updateError = desktopErrorText(error, "自动检查更新失败，请稍后重试。");
+  } finally {
+    if (updateBusy === "auto-check") updateBusy = "";
+    if (updateState?.checking) startUpdateStatusPolling();
+    else stopUpdateStatusPolling();
+    renderUpdatePanel();
+    updateTopbarBadge();
+  }
+}
+
+function stopUpdateStartupWait() {
+  if (updateStartupWaitTimer) {
+    clearInterval(updateStartupWaitTimer);
+    updateStartupWaitTimer = 0;
+  }
+}
+
+// 启动时的首次更新检查由后端后台线程负责；页面只轮询 /api/update/status，不额外打 GitHub。
+// 若后端迟迟没有开始检查（例如 mock/旧服务），超过宽限时间才退回一次 auto 检查作兜底。
+function waitForStartupUpdateCheck() {
+  if (updateStartupWaitTimer) return;
+  const startedAt = Date.now();
+  updateStartupWaitTimer = setInterval(async () => {
+    try {
+      const data = await api("/api/update/status");
+      updateState = { ...(updateState || {}), ...data };
+      updateError = data?.last_error || "";
+      renderUpdatePanel();
+      updateTopbarBadge();
+      if (data?.checking) return;
+      if (data?.status !== "idle" || data?.next_check_at || data?.check) {
+        stopUpdateStartupWait();
+        return;
+      }
+      if (Date.now() - startedAt >= 6000) {
+        stopUpdateStartupWait();
+        if (!updateBusy && updateState?.status === "idle") {
+          await triggerAutoUpdateCheck();
+        }
+      }
+    } catch {
+      stopUpdateStartupWait();
+    }
+  }, 1200);
+}
+
+async function loadUpdateStatus({ triggerAutoCheck = false } = {}) {
+  try {
+    updateState = await api("/api/update/status");
+    updateError = "";
+  } catch (error) {
+    updateError = `更新状态读取失败：${desktopErrorText(error, "无法连接本地服务，请稍后重试。")}`;
+  }
+  if (updateState?.checking) startUpdateStatusPolling();
+  else stopUpdateStatusPolling();
+  renderUpdatePanel();
+  updateTopbarBadge();
+  if (
+    triggerAutoCheck &&
+    !updatePageChecked &&
+    updateState &&
+    !updateState.checking &&
+    (config?.update?.check_on_start ?? updateState?.config?.check_on_start ?? true)
+  ) {
+    updatePageChecked = true;
+    if (
+      !updateState.checking &&
+      !updateState.check &&
+      !updateState.next_check_at &&
+      updateState.status === "idle"
+    ) {
+      waitForStartupUpdateCheck();
+    }
+  }
+}
+
+function renderUpdatePanel() {
+  const host = $("updatePanel");
+  if (!host) return;
+  const state = updateState;
+  if (!state) {
+    host.innerHTML = `<p class="task-note">${escapeHtml(updateError || "正在读取版本信息…")}</p>
+      ${
+        updateError
+          ? `<div class="device-actions"><button class="ghost" type="button" data-update-action="check"><svg><use href="#i-refresh"></use></svg><span>重新检查</span></button></div>`
+          : ""
+      }`;
+    return;
+  }
+  const local = state.local || {};
+  const check = state.check || null;
+  const hasUpdate = Boolean(check?.has_update);
+  const isChecking = Boolean(updateBusy === "check" || updateBusy === "auto-check" || state.checking);
+  const busy = Boolean(updateBusy || state.checking);
+  const disabled = busy ? "disabled" : "";
+  const currentVersion = updateVersionText(check?.current || local.version);
+  const latestVersion = updateVersionText(check?.latest);
+  const modeText = local.mode === "desktop" ? "桌面版" : local.mode === "browser" ? "浏览器版" : String(local.mode || "未知");
+
+  let latestHtml = `<span class="update-muted">${isChecking ? "正在检查 GitHub Release…" : "尚未检查"}</span>`;
+  if (check) {
+    const tag = hasUpdate
+      ? '<em class="device-tag warn">有新版本</em>'
+      : '<em class="device-tag ok">已是最新</em>';
+    const published = formatIsoTime(check.published_at);
+    const meta = [check.release_name, published ? `发布于 ${published}` : ""].filter(Boolean);
+    latestHtml = `
+      <div class="update-latest">
+        <strong>${escapeHtml(latestVersion)}</strong>
+        ${tag}
+      </div>
+      ${meta.length ? `<div class="update-muted">${escapeHtml(meta.join(" · "))}</div>` : ""}
+    `;
+  }
+
+  let statusHtml = "";
+  const statusMsg = updateError || state.last_error || state.message || "";
+  if (statusMsg) {
+    const tone = updateError || state.last_error || state.status === "error" ? "error" : hasUpdate ? "info" : "ok";
+    statusHtml = `<p class="update-status ${tone}">${escapeHtml(statusMsg)}</p>`;
+  }
+
+  const notes = String(check?.notes || "").trim();
+  const notesHtml = notes
+    ? `<div class="update-release">
+        <div class="update-release-head">
+          <strong>Release 说明</strong>
+          ${check?.published_at ? `<span class="update-muted">${escapeHtml(formatIsoTime(check.published_at))}</span>` : ""}
+        </div>
+        <p class="update-notes">${escapeHtml(notes)}</p>
+      </div>`
+    : "";
+
+  const cfgUpdate = config?.update || state.config || {};
+  const checkOnStart = Boolean(cfgUpdate.check_on_start ?? true);
+  const checkIntervalHours = normalizedUpdateInterval(cfgUpdate.check_interval_hours ?? 6);
+  const intervalChoices = UPDATE_INTERVAL_OPTIONS.includes(checkIntervalHours)
+    ? UPDATE_INTERVAL_OPTIONS
+    : [...UPDATE_INTERVAL_OPTIONS, checkIntervalHours].sort((a, b) => a - b);
+  const checkLabel = isChecking ? "检查中…" : "检查更新";
+  const downloadLabel = hasUpdate ? "前往下载" : "打开发布页";
+  const downloadTone = hasUpdate ? "primary" : "ghost";
+
+  host.innerHTML = `
+    <div class="device-facts">
+      <div class="device-fact">
+        <span>当前版本</span>
+        <div>
+          <strong>${escapeHtml(currentVersion)}</strong>
+          <em class="device-tag">${escapeHtml(modeText)}</em>
+        </div>
+      </div>
+      <div class="device-fact">
+        <span>最新版本</span>
+        <div>${latestHtml}</div>
+      </div>
+    </div>
+    ${notesHtml}
+    ${statusHtml}
+    <div class="device-actions update-release-actions">
+      <button class="ghost" type="button" data-update-action="check" ${disabled}>
+        <svg><use href="#i-refresh"></use></svg>
+        <span>${checkLabel}</span>
+      </button>
+      <button class="${downloadTone}" type="button" data-update-action="download" title="在浏览器中打开 GitHub Release 页面下载新版本">
+        <svg><use href="#i-download"></use></svg>
+        <span>${downloadLabel}</span>
+      </button>
+    </div>
+    <div class="update-settings">
+      <div class="update-settings-group">
+        <label class="check-row update-check-row">
+          <input id="updateCheckOnStart" type="checkbox" ${checkOnStart ? "checked" : ""} data-autosave />
+          <span class="update-check-copy">
+            <strong>自动检查更新</strong>
+            <small>启动时及后台定时检查 GitHub Release，仅提示，不自动安装</small>
+          </span>
+        </label>
+        <div class="update-interval-row">
+          <span>后台定时检查间隔</span>
+          <select id="updateCheckInterval" data-autosave ${checkOnStart ? "" : "disabled"}>
+            ${intervalChoices
+              .map(
+                (hours) =>
+                  `<option value="${hours}" ${hours === checkIntervalHours ? "selected" : ""}>每 ${hours} 小时${hours === 6 ? "（推荐）" : ""}</option>`,
+              )
+              .join("")}
+          </select>
+        </div>
+      </div>
+      <p class="task-note">发现新版本时会提示并打开 GitHub Release 页面，由你决定是否下载安装；当前版本不会被自动替换。</p>
+    </div>
+  `;
+}
+
+async function checkForUpdate({ silent = false } = {}) {
+  if (updateBusy || updateState?.checking) return;
+  updateBusy = "check";
+  updateError = "";
+  renderUpdatePanel();
+  updateTopbarBadge();
+  try {
+    const data = await api("/api/update/check", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    updateState = data;
+    updateError = data?.last_error || "";
+    const check = data?.check || null;
+    if (check?.has_update) {
+      showToast(`发现新版本 ${updateVersionText(check.latest)}`);
+    } else if (!silent) {
+      showToast(`当前已是最新版本（${updateVersionText(check?.current || data?.local?.version)}）`);
+    }
+  } catch (error) {
+    updateError = desktopErrorText(error, "检查更新失败，请稍后重试。");
+    if (!silent) showToast(`检查更新失败：${updateError}`);
+  } finally {
+    updateBusy = "";
+    if (updateState?.checking) startUpdateStatusPolling();
+    else stopUpdateStatusPolling();
+    renderUpdatePanel();
+    updateTopbarBadge();
+  }
+}
+
+function openUpdatePanel() {
+  switchView("dashboard", { animate: false });
+  const panel = document.querySelector('details.panel[data-panel="update"]');
+  if (panel) {
+    panel.open = true;
+    panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+function dismissUpdateBanner() {
+  const releaseKey = updateReleaseKey(updateState?.check);
+  if (releaseKey) writeDismissedUpdateRelease(releaseKey);
+  const banner = $("updateBanner");
+  if (banner) banner.classList.add("is-hidden");
+  scheduleLogFit();
+}
+
+function bindUpdateEvents() {
+  const badgeBtn = $("updateBadgeBtn");
+  if (badgeBtn) {
+    badgeBtn.addEventListener("click", () => openUpdatePanel());
+  }
+  document.addEventListener("click", (event) => {
+    const button = event.target?.closest?.("[data-update-action]");
+    if (!button || button.disabled) return;
+    const action = button.dataset.updateAction;
+    if (action === "check") checkForUpdate();
+    else if (action === "download") openUpdateDownload();
+    else if (action === "open") openUpdatePanel();
+    else if (action === "dismiss-banner") dismissUpdateBanner();
+  });
+  document.addEventListener("change", (event) => {
+    const id = event.target?.id;
+    if (id !== "updateCheckOnStart" && id !== "updateCheckInterval") return;
+    if (config) {
+      config.update = {
+        check_on_start: $("updateCheckOnStart")
+          ? Boolean($("updateCheckOnStart").checked)
+          : Boolean(config.update?.check_on_start ?? true),
+        check_interval_hours: normalizedUpdateInterval(
+          $("updateCheckInterval") ? $("updateCheckInterval").value : config.update?.check_interval_hours,
+        ),
+      };
+    }
+    renderUpdatePanel();
+    updateTopbarBadge();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Star 引导弹窗
+// ---------------------------------------------------------------------------
+function readStarPromptState() {
+  if (typeof localStorage === "undefined") {
+    return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
+  }
+  try {
+    const raw = localStorage.getItem(STAR_PROMPT_KEY);
+    if (!raw) {
+      return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
+    }
+    return {
+      hasRunCheckin: Boolean(parsed.hasRunCheckin),
+      shownCount: Number(parsed.shownCount) || 0,
+      lastShownAt: Number(parsed.lastShownAt) || 0,
+      dismissed: Boolean(parsed.dismissed),
+    };
+  } catch {
+    return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
+  }
+}
+
+function writeStarPromptState(state) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(STAR_PROMPT_KEY, JSON.stringify(state));
+  } catch {
+    // 无痕模式或禁用存储时静默忽略
+  }
+}
+
+function canShowStarPromptOnRevisit(now = Date.now()) {
+  if (starPromptShownThisVisit) return false;
+  const state = readStarPromptState();
+  if (state.dismissed) return false;
+  if (!state.hasRunCheckin) return false;
+  if (state.lastShownAt && now - state.lastShownAt < STAR_MIN_REVISIT_GAP_MS) {
+    return false;
+  }
+  return true;
+}
+
+function queueStarPrompt(delayMs, reason = "revisit") {
+  if (starPromptShownThisVisit || starPromptTimer) return;
+  const state = readStarPromptState();
+  if (state.dismissed) return;
+  starPromptTimer = setTimeout(() => {
+    starPromptTimer = null;
+    if (starPromptShownThisVisit) return;
+    const latest = readStarPromptState();
+    if (latest.dismissed) return;
+    if (reason === "revisit" && !canShowStarPromptOnRevisit()) return;
+    if (!showStarPromptModal()) {
+      // 当前有其他弹窗或登录遮罩打开时稍后再试，避免叠层打断用户操作
+      queueStarPrompt(10 * 1000, reason);
+    }
+  }, delayMs);
+}
+
+function observeCheckinForStarPrompt(scheduler) {
+  const running = Boolean(scheduler?.running);
+  const lastRun = String(scheduler?.last_run || "");
+  const lastError = String(scheduler?.last_error || "");
+  const justFinished =
+    starPromptStatusInitialized &&
+    !running &&
+    (lastSchedulerRunning || (Boolean(lastRun) && lastRun !== lastSchedulerRunAt));
+
+  if (!starPromptStatusInitialized) {
+    starPromptStatusInitialized = true;
+    // 若后台早已执行过签到（例如老用户升级后打开管理界面），同样纳入下次进入延迟提醒
+    if (lastRun && !running) {
+      const state = readStarPromptState();
+      if (!state.hasRunCheckin) {
+        writeStarPromptState({ ...state, hasRunCheckin: true });
+      }
+      if (canShowStarPromptOnRevisit()) {
+        queueStarPrompt(STAR_REVISIT_DELAY_MS, "revisit");
+      }
+    }
+  } else if (justFinished && !lastError) {
+    const state = readStarPromptState();
+    if (!state.hasRunCheckin) {
+      writeStarPromptState({ ...state, hasRunCheckin: true });
+    }
+    if (!state.dismissed && !starPromptShownThisVisit && state.shownCount === 0) {
+      queueStarPrompt(STAR_FIRST_CHECKIN_DELAY_MS, "first_checkin");
+    }
+  }
+
+  lastSchedulerRunning = running;
+  lastSchedulerRunAt = lastRun;
+}
+
+function showStarPromptModal(now = Date.now()) {
+  if (document.querySelector(".modal-overlay") || document.getElementById("authOverlay")) {
+    return false;
+  }
+  starPromptShownThisVisit = true;
+  const current = readStarPromptState();
+  writeStarPromptState({
+    ...current,
+    hasRunCheckin: true,
+    shownCount: current.shownCount + 1,
+    lastShownAt: now,
+  });
+
+  const overlay = document.createElement("div");
+  overlay.className = "modal-overlay";
+  overlay.id = "starPromptOverlay";
+  overlay.innerHTML = `
+    <div class="modal-card star-modal-card" role="dialog" aria-modal="true" aria-labelledby="starPromptTitle">
+      <div class="modal-head">
+        <div class="star-modal-hero">
+          <span class="star-modal-icon" aria-hidden="true">
+            <svg><use href="#i-star"></use></svg>
+          </span>
+          <div>
+            <h2 id="starPromptTitle">觉得 MoMoLauncher 好用吗？</h2>
+            <p>免费开源项目，欢迎去 GitHub 点一颗 Star 支持一下！</p>
+          </div>
+        </div>
+        <button class="ghost icon-only" type="button" data-star-action="snooze" title="稍后再说">
+          <svg><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <p class="star-modal-body">
+        如果 MoMoLauncher 帮到了你，点个 Star 就是对项目持续维护和适配新接口的最大鼓励。
+      </p>
+      <div class="star-modal-actions">
+        <button class="star-modal-dismiss" type="button" data-star-action="dismiss">
+          已 Star，不再提示
+        </button>
+        <div class="star-modal-right">
+          <button class="ghost" type="button" data-star-action="snooze">稍后再说</button>
+          <button class="primary star-modal-cta" type="button" data-star-action="go">
+            <svg><use href="#i-star"></use></svg>
+            <span>去 GitHub 点 Star</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.insertBefore(overlay, document.querySelector(".toast"));
+
+  const closeWith = (mode) => {
+    const latest = readStarPromptState();
+    const ts = Date.now();
+    if (mode === "go" || mode === "dismiss") {
+      writeStarPromptState({ ...latest, lastShownAt: ts, dismissed: true });
+      if (mode === "go") openExternal(GITHUB_REPO_URL);
+      showToast(mode === "go" ? "感谢支持！欢迎在 GitHub 点亮 Star" : "感谢支持，后续不再提示");
+    } else {
+      writeStarPromptState({ ...latest, lastShownAt: ts, dismissed: false });
+    }
+    overlay.remove();
+  };
+
+  overlay.querySelectorAll("[data-star-action]").forEach((el) => {
+    el.addEventListener("click", () => closeWith(el.dataset.starAction));
+  });
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeWith("snooze");
+  });
+  overlay.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeWith("snooze");
+  });
+  return true;
+}
+
+function scheduleStarPrompt() {
+  if (starPromptTimer) {
+    clearTimeout(starPromptTimer);
+    starPromptTimer = null;
+  }
+  if (canShowStarPromptOnRevisit()) {
+    queueStarPrompt(STAR_REVISIT_DELAY_MS, "revisit");
+  }
+}
+
+function refreshDashboard() {
+  refreshAccountBalances();
+  return Promise.all([loadConfig({ checkUpdate: true }), refreshStatus()]).catch(
+    (error) => showToast(error.message),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 实时便笺：原粹树脂 / 洞天财瓮（洞天宝钱）
+// ---------------------------------------------------------------------------
+const NOTE_VIEW = "note";
+const NOTE_ERROR_STAGE_LABELS = {
+  account: "账号提示",
+  daily_note: "实时便笺获取失败",
+  roles: "角色列表获取失败",
+  role: "角色查询失败",
+};
+const NOTE_VERIFY_RETCODE = 1034;
+const NOTE_ERROR_FALLBACK_HINT =
+  "可点击「刷新便笺」重试；若仍然失败，请检查账号登录状态或稍后再试。";
+let noteData = null;
+let noteLoading = false;
+let noteError = "";
+let noteRequested = false;
+let noteLoadSeq = 0;
+let noteServerOffset = 0;
+let noteAnnounceTimer = 0;
+let noteVerifying = false;
+let noteLastVerifySignature = "";
+
+function noteNow() {
+  return Date.now() / 1000 + noteServerOffset;
+}
+
+function noteNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function notePad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function noteFormatDateTime(seconds, { withYear = true, withSeconds = true } = {}) {
+  const ts = noteNumber(seconds, 0);
+  if (ts <= 0) return "";
+  const date = new Date(ts * 1000);
+  if (Number.isNaN(date.getTime())) return "";
+  const datePart = withYear
+    ? `${date.getFullYear()}-${notePad2(date.getMonth() + 1)}-${notePad2(date.getDate())}`
+    : `${notePad2(date.getMonth() + 1)}-${notePad2(date.getDate())}`;
+  const timePart = `${notePad2(date.getHours())}:${notePad2(date.getMinutes())}${
+    withSeconds ? `:${notePad2(date.getSeconds())}` : ""
+  }`;
+  return `${datePart} ${timePart}`;
+}
+
+function noteFormatRemaining(seconds) {
+  const total = Math.max(0, Math.ceil(noteNumber(seconds, 0)));
+  if (total <= 0) return "已回满";
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `约 ${days} 天 ${hours} 小时 ${minutes} 分 ${secs} 秒后回满`;
+  if (hours > 0) return `约 ${hours} 小时 ${minutes} 分 ${secs} 秒后回满`;
+  if (minutes > 0) return `约 ${minutes} 分 ${secs} 秒后回满`;
+  return `约 ${secs} 秒后回满`;
+}
+
+function noteFormatRemainingShort(seconds) {
+  const total = Math.max(0, Math.ceil(noteNumber(seconds, 0)));
+  if (total <= 0) return "已回满";
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days} 天 ${hours} 小时`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`;
+  if (minutes > 0) return `${minutes} 分 ${secs} 秒`;
+  return `${secs} 秒`;
+}
+
+function notePickTone(seed) {
+  const text = String(seed ?? "");
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
+  }
+  return hash % 4;
+}
+
+function noteInitial(value, fallback = "?") {
+  const text = String(value ?? "").trim();
+  if (!text) return fallback;
+  return Array.from(text)[0].toUpperCase();
+}
+
+function noteAccountsOf(data) {
+  return Array.isArray(data?.accounts)
+    ? data.accounts.filter((item) => item && typeof item === "object")
+    : [];
+}
+
+function noteRolesOf(account) {
+  return Array.isArray(account?.roles)
+    ? account.roles.filter((item) => item && typeof item === "object")
+    : [];
+}
+
+function noteErrorsOf(account) {
+  return Array.isArray(account?.errors)
+    ? account.errors.filter((item) => item && typeof item === "object")
+    : [];
+}
+
+function noteVerificationTargets(data) {
+  const targets = [];
+  noteAccountsOf(data).forEach((account) => {
+    const accountName = String(account.name ?? "").trim();
+    noteErrorsOf(account).forEach((error) => {
+      if (Number(error.retcode) !== NOTE_VERIFY_RETCODE) return;
+      if (String(error.stage ?? "") !== "daily_note") return;
+      const uid = String(error.uid ?? "").trim();
+      targets.push({
+        accountName,
+        error,
+        signature: `${accountName}|${uid}|${NOTE_VERIFY_RETCODE}`,
+      });
+    });
+  });
+  return targets;
+}
+
+function noteFindVerificationTarget(accountName, uid = "") {
+  return (
+    noteVerificationTargets(noteData).find(
+      (target) =>
+        target.accountName === String(accountName || "") &&
+        (!uid || String(target.error.uid ?? "") === String(uid)),
+    ) || null
+  );
+}
+
+function noteQueriedAt(data) {
+  const direct = noteNumber(data?.queried_at, 0);
+  if (direct > 0) return direct;
+  let latest = 0;
+  noteAccountsOf(data).forEach((account) => {
+    noteRolesOf(account).forEach((role) => {
+      latest = Math.max(latest, noteNumber(role.fetched_at, 0));
+    });
+  });
+  return latest;
+}
+
+function noteResourceState(resource, fallbackFetchedAt = 0) {
+  if (!resource || typeof resource !== "object") return null;
+  const current = Math.max(0, noteNumber(resource.current, 0));
+  const max = Math.max(0, noteNumber(resource.max, 0));
+  // max 缺失或为 0 时按「暂无数据」处理，避免出现 0/0 的空进度条
+  if (max <= 0) return null;
+  const recovery = noteNumber(resource.recovery_seconds, null);
+  let fullAt = noteNumber(resource.full_at, 0);
+  if (!fullAt && recovery !== null && recovery > 0) {
+    const fetchedAt = noteNumber(resource.fetched_at, 0) || noteNumber(fallbackFetchedAt, 0);
+    if (fetchedAt > 0) fullAt = fetchedAt + recovery;
+  }
+  const reachedMax = current >= max;
+  const noRecovery = recovery !== null && recovery <= 0;
+  const full = reachedMax || noRecovery || (fullAt > 0 && fullAt <= noteNow());
+  let remaining = 0;
+  if (!full) {
+    if (fullAt > 0) remaining = Math.max(0, fullAt - noteNow());
+    else if (recovery !== null) remaining = Math.max(0, recovery);
+  }
+  return {
+    current,
+    max,
+    full,
+    fullAt: full ? 0 : fullAt,
+    remaining,
+    known: full || fullAt > 0 || recovery !== null,
+  };
+}
+
+function noteNextFullInfo() {
+  if (!noteData) return null;
+  let best = null;
+  let total = 0;
+  let fullCount = 0;
+  const queriedAt = noteQueriedAt(noteData);
+  noteAccountsOf(noteData).forEach((account) => {
+    noteRolesOf(account).forEach((role) => {
+      const fetchedAt = noteNumber(role.fetched_at, 0) || queriedAt;
+      const resources = [
+        ["resin", "原粹树脂", role.resin],
+        ["home_coin", "洞天财瓮", role.home_coin],
+      ];
+      resources.forEach(([kind, label, resource]) => {
+        const state = noteResourceState(resource, fetchedAt);
+        if (!state) return;
+        total += 1;
+        if (state.full || !state.fullAt) {
+          if (state.full) fullCount += 1;
+          return;
+        }
+        const remaining = state.fullAt - noteNow();
+        if (remaining <= 0) {
+          fullCount += 1;
+          return;
+        }
+        if (!best || remaining < best.remaining) {
+          best = {
+            remaining,
+            fullAt: state.fullAt,
+            label,
+            nickname: String(role.nickname ?? "").trim(),
+            kind,
+          };
+        }
+      });
+    });
+  });
+  return { best, total, fullCount };
+}
+
+function noteSummaryStats() {
+  const accounts = noteAccountsOf(noteData);
+  let roleCount = 0;
+  let errorCount = 0;
+  accounts.forEach((account) => {
+    roleCount += noteRolesOf(account).length;
+    errorCount += noteErrorsOf(account).length;
+  });
+  return {
+    accountCount: accounts.length,
+    roleCount,
+    errorCount,
+    queriedAt: noteQueriedAt(noteData),
+  };
+}
+
+function noteSetSummary(id, hintId, value, hint, tone = "") {
+  const strong = $(id);
+  const hintEl = $(hintId);
+  if (strong) strong.textContent = value;
+  if (hintEl) {
+    hintEl.textContent = hint;
+    hintEl.title = hint || "";
+  }
+  const item = strong?.closest?.(".note-summary-item");
+  if (item) {
+    if (tone) item.dataset.tone = tone;
+    else delete item.dataset.tone;
+  }
+}
+
+function noteRenderNextFullSummary() {
+  if (!noteData || noteLoading) return;
+  const info = noteNextFullInfo();
+  if (!info || !info.total) {
+    noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "—", "暂无可计算的数据");
+    return;
+  }
+  if (info.best) {
+    const hint = info.best.nickname
+      ? `${info.best.label} · ${info.best.nickname}`
+      : info.best.label;
+    noteSetSummary(
+      "noteSummaryNext",
+      "noteSummaryNextHint",
+      noteFormatRemainingShort(info.best.remaining),
+      hint,
+    );
+    const hintEl = $("noteSummaryNextHint");
+    if (hintEl) {
+      hintEl.title = `${hint}，预计 ${noteFormatDateTime(info.best.fullAt)} 回满`;
+    }
+    return;
+  }
+  if (info.fullCount >= info.total) {
+    noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "均已回满", "所有资源均已回满", "ok");
+    return;
+  }
+  noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "—", "回满时间未知");
+}
+
+function noteRenderSummary() {
+  if (noteLoading) {
+    noteSetSummary("noteSummaryRoles", "noteSummaryRolesHint", "…", "正在查询");
+    noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "…", "正在查询");
+    noteSetSummary("noteSummaryQueried", "noteSummaryQueriedHint", "…", "正在查询");
+    noteSetSummary("noteSummaryIssues", "noteSummaryIssuesHint", "…", "正在查询");
+    return;
+  }
+  if (!noteData) {
+    if (noteError) {
+      noteSetSummary("noteSummaryRoles", "noteSummaryRolesHint", "—", "查询失败");
+      noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "—", "查询失败");
+      noteSetSummary("noteSummaryQueried", "noteSummaryQueriedHint", "—", "查询失败", "danger");
+      noteSetSummary("noteSummaryIssues", "noteSummaryIssuesHint", "—", "请求失败", "danger");
+    } else {
+      noteSetSummary("noteSummaryRoles", "noteSummaryRolesHint", "—", "等待查询");
+      noteSetSummary("noteSummaryNext", "noteSummaryNextHint", "—", "等待查询");
+      noteSetSummary("noteSummaryQueried", "noteSummaryQueriedHint", "—", "等待查询");
+      noteSetSummary("noteSummaryIssues", "noteSummaryIssuesHint", "—", "等待查询");
+    }
+    return;
+  }
+  const stats = noteSummaryStats();
+  noteSetSummary(
+    "noteSummaryRoles",
+    "noteSummaryRolesHint",
+    `${stats.roleCount} 位`,
+    stats.accountCount ? `${stats.accountCount} 个账号` : "暂无账号",
+  );
+  noteRenderNextFullSummary();
+  const queriedText = noteFormatDateTime(stats.queriedAt, { withYear: false, withSeconds: false });
+  noteSetSummary(
+    "noteSummaryQueried",
+    "noteSummaryQueriedHint",
+    queriedText || "—",
+    queriedText ? "本地时间" : "时间未知",
+  );
+  const queriedStrong = $("noteSummaryQueried");
+  if (queriedStrong) {
+    queriedStrong.title = stats.queriedAt ? noteFormatDateTime(stats.queriedAt) : "";
+  }
+  const issuesText = `${stats.errorCount} 条`;
+  let issuesHint = "暂无提示";
+  let issuesTone = "";
+  if (stats.errorCount) {
+    issuesHint = "请查看下方提示";
+    issuesTone = "warn";
+  } else if (stats.roleCount) {
+    issuesHint = "一切正常";
+    issuesTone = "ok";
+  }
+  noteSetSummary(
+    "noteSummaryIssues",
+    "noteSummaryIssuesHint",
+    issuesText,
+    issuesHint,
+    issuesTone,
+  );
+}
+
+function noteUpdateControls() {
+  const button = $("noteRefreshBtn");
+  if (button) {
+    button.disabled = noteLoading;
+    button.classList.toggle("is-loading", noteLoading);
+    const label = $("noteRefreshLabel");
+    if (label) label.textContent = noteLoading ? "查询中…" : "刷新便笺";
+  }
+  const previewButton = $("notePreviewRefreshBtn");
+  if (previewButton) {
+    previewButton.disabled = noteLoading;
+    previewButton.classList.toggle("is-loading", noteLoading);
+    previewButton.setAttribute("aria-busy", noteLoading ? "true" : "false");
+    const previewLabel = $("notePreviewRefreshLabel");
+    if (previewLabel) previewLabel.textContent = noteLoading ? "查询中…" : "刷新";
+  }
+}
+
+function noteResourceHtml(kind, resource, { roleLabel = "", fetchedAt = 0 } = {}) {
+  const isCoin = kind === "home_coin";
+  const title = isCoin ? "洞天财瓮" : "原粹树脂";
+  const icon = isCoin ? "i-teapot" : "i-resin";
+  const kindClass = isCoin ? "note-resource--coin" : "note-resource--resin";
+  const tag = isCoin ? `<span class="note-resource-tag">洞天宝钱</span>` : "";
+  const state = noteResourceState(resource, fetchedAt);
+
+  if (!state) {
+    const emptyTitle = isCoin ? "暂未开启洞天" : "暂未获取到原粹树脂数据";
+    const emptyText = isCoin
+      ? "本次查询没有返回洞天宝钱数据，开启尘歌壶后可在这里查看。"
+      : "接口本次没有返回树脂数据，请稍后刷新重试。";
+    return `<div class="note-resource ${kindClass} note-resource--empty">
+      <div class="note-resource-head">
+        <span class="note-resource-icon" aria-hidden="true"><svg><use href="#${icon}"></use></svg></span>
+        <div class="note-resource-heading"><h4>${title}</h4>${tag}</div>
+      </div>
+      <div class="note-resource-empty">
+        <svg aria-hidden="true"><use href="#i-info"></use></svg>
+        <div>
+          <strong>${emptyTitle}</strong>
+          <span>${emptyText}</span>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  const percent = Math.min(100, Math.max(0, (state.current / state.max) * 100));
+  const percentText = `${Math.round(percent * 10) / 10}%`;
+  const ariaNow = Math.min(state.current, state.max);
+  const ariaLabel = roleLabel ? `${roleLabel}的${title}` : title;
+  let countdownClass = "note-countdown";
+  let countdownAttr = "";
+  let countdownTitle = "";
+  let countdownText = "回满时间未知";
+  if (state.full) {
+    countdownClass += " is-full";
+    countdownAttr = ` data-note-until="0"`;
+    countdownText = "已回满";
+    countdownTitle = "已回满";
+  } else if (state.known && state.fullAt > 0) {
+    countdownAttr = ` data-note-until="${Math.round(state.fullAt)}"`;
+    countdownText = noteFormatRemaining(state.fullAt - noteNow());
+    countdownTitle = `预计 ${noteFormatDateTime(state.fullAt)} 回满`;
+  } else {
+    countdownClass += " is-unknown";
+    countdownText = "回满时间未知";
+    countdownTitle = "接口没有给出回满时间";
+  }
+  const valueText = `${state.current} / ${state.max}，${
+    state.full ? "已回满" : state.known ? countdownText : "回满时间未知"
+  }`;
+  return `<div class="note-resource ${kindClass}">
+    <div class="note-resource-head">
+      <span class="note-resource-icon" aria-hidden="true"><svg><use href="#${icon}"></use></svg></span>
+      <div class="note-resource-heading"><h4>${title}</h4>${tag}</div>
+      <div class="note-resource-amount"><strong>${state.current}</strong><span>/ ${state.max}</span></div>
+    </div>
+    <div class="note-bar" role="progressbar" aria-label="${escapeAttr(ariaLabel)}" aria-valuemin="0" aria-valuemax="${state.max}" aria-valuenow="${ariaNow}" aria-valuetext="${escapeAttr(valueText)}">
+      <span class="note-bar-fill${state.current > 0 ? " has-value" : ""}" style="width:${percentText}"></span>
+    </div>
+    <div class="note-resource-foot">
+      <span class="${countdownClass}"${countdownAttr} title="${escapeAttr(countdownTitle)}">
+        <svg class="note-countdown-clock" aria-hidden="true"><use href="#i-clock"></use></svg>
+        <svg class="note-countdown-check" aria-hidden="true"><use href="#i-check"></use></svg>
+        <span data-note-countdown-text>${escapeHtml(countdownText)}</span>
+      </span>
+    </div>
+  </div>`;
+}
+
+function noteExtraHtml(extra) {
+  const source = extra && typeof extra === "object" ? extra : {};
+  const commission =
+    source.commission && typeof source.commission === "object" ? source.commission : {};
+  const expedition =
+    source.expedition && typeof source.expedition === "object" ? source.expedition : {};
+  const discount =
+    source.weekly_boss_discount && typeof source.weekly_boss_discount === "object"
+      ? source.weekly_boss_discount
+      : {};
+  const finished = Math.max(0, noteNumber(commission.finished, 0));
+  const total = Math.max(0, noteNumber(commission.total, 0));
+  const extraReward = Boolean(commission.extra_reward);
+  const expeditionCurrent = Math.max(0, noteNumber(expedition.current, 0));
+  const expeditionMax = Math.max(0, noteNumber(expedition.max, 0));
+  const bossRemaining = Math.max(0, noteNumber(discount.remaining, 0));
+  const bossLimit = Math.max(0, noteNumber(discount.limit, 0));
+
+  let commissionNote = "暂无委托信息";
+  let commissionNoteClass = "";
+  if (total > 0 || finished > 0) {
+    commissionNote = extraReward ? "额外奖励已领取" : "额外奖励未领取";
+    if (extraReward) commissionNoteClass = " is-ok";
+    else if (finished >= total) commissionNoteClass = " is-warn";
+  }
+  const expeditionNote =
+    expeditionMax > 0 && expeditionCurrent >= expeditionMax
+      ? "已全部派遣"
+      : expeditionCurrent > 0
+        ? "正在派遣"
+        : "暂未派遣";
+  const bossNote =
+    bossRemaining > 0 ? "本周还可减免" : bossLimit > 0 ? "本周已用完" : "暂无折扣信息";
+
+  return `<div class="note-extra" role="group" aria-label="今日进度">
+    <div class="note-extra-item">
+      <span class="note-extra-icon" aria-hidden="true"><svg><use href="#i-clipboard"></use></svg></span>
+      <div class="note-extra-copy">
+        <div class="note-extra-top">
+          <span class="note-extra-label">今日委托</span>
+          <strong class="note-extra-value">${finished}<span> / ${total}</span></strong>
+        </div>
+        <span class="note-extra-note${commissionNoteClass}">${escapeHtml(commissionNote)}</span>
+      </div>
+    </div>
+    <div class="note-extra-item">
+      <span class="note-extra-icon" aria-hidden="true"><svg><use href="#i-compass"></use></svg></span>
+      <div class="note-extra-copy">
+        <div class="note-extra-top">
+          <span class="note-extra-label">探索派遣</span>
+          <strong class="note-extra-value">${expeditionCurrent}<span> / ${expeditionMax}</span></strong>
+        </div>
+        <span class="note-extra-note">${escapeHtml(expeditionNote)}</span>
+      </div>
+    </div>
+    <div class="note-extra-item">
+      <span class="note-extra-icon" aria-hidden="true"><svg><use href="#i-shield"></use></svg></span>
+      <div class="note-extra-copy">
+        <div class="note-extra-top">
+          <span class="note-extra-label">周本折扣</span>
+          <strong class="note-extra-value">${bossRemaining}<span> / ${bossLimit}</span></strong>
+        </div>
+        <span class="note-extra-note">${escapeHtml(bossNote)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
+function noteRoleHtml(role, accountName, { queriedAt = 0 } = {}) {
+  const nickname = String(role.nickname ?? "").trim() || "未命名角色";
+  const uid = String(role.uid ?? "").trim();
+  const serverName = String(role.server_name ?? role.server ?? "").trim();
+  const fetchedAt = noteNumber(role.fetched_at, 0) || noteNumber(queriedAt, 0);
+  const tone = notePickTone(`${uid}:${nickname}`);
+  const initial = noteInitial(nickname, "旅");
+  const updatedText = fetchedAt > 0 ? `更新于 ${noteFormatDateTime(fetchedAt)}` : "更新时间未知";
+  const roleLabel = uid ? `${nickname}（UID ${uid}）` : nickname;
+  const owner = accountName
+    ? `<span class="note-sep" aria-hidden="true">·</span><span>账号 ${escapeHtml(accountName)}</span>`
+    : "";
+  return `<article class="note-role">
+    <header class="note-role-head">
+      <span class="note-role-avatar note-tone-${tone}" aria-hidden="true">${escapeHtml(initial)}</span>
+      <div class="note-role-copy">
+        <div class="note-role-title-row">
+          <h3>${escapeHtml(nickname)}</h3>
+          ${
+            serverName
+              ? `<span class="note-server"><svg aria-hidden="true"><use href="#i-pin"></use></svg>${escapeHtml(serverName)}</span>`
+              : ""
+          }
+        </div>
+        <p class="note-role-meta">
+          <span class="note-uid">UID ${escapeHtml(uid || "未知")}</span>${owner}
+        </p>
+      </div>
+    </header>
+    <div class="note-resources">
+      ${noteResourceHtml("resin", role.resin, { roleLabel, fetchedAt })}
+      ${noteResourceHtml("home_coin", role.home_coin, { roleLabel, fetchedAt })}
+    </div>
+    ${noteExtraHtml(role.extra)}
+    <footer class="note-role-foot">
+      <span class="note-role-updated"><svg aria-hidden="true"><use href="#i-clock"></use></svg>${escapeHtml(updatedText)}</span>
+    </footer>
+  </article>`;
+}
+
+function noteErrorHtml(error, accountName = "") {
+  const stageKey = String(error?.stage ?? "").trim().toLowerCase();
+  const title = NOTE_ERROR_STAGE_LABELS[stageKey] || "查询提示";
+  const retcode = error?.retcode;
+  const codeText =
+    retcode === null || retcode === undefined || String(retcode).trim() === "" || String(retcode) === "0"
+      ? ""
+      : String(retcode);
+  const message =
+    String(error?.message ?? "").trim() || "本次查询没有返回详细信息，请稍后重试。";
+  const hint = String(error?.hint ?? "").trim() || NOTE_ERROR_FALLBACK_HINT;
+  const nickname = String(error?.nickname ?? "").trim();
+  const uid = String(error?.uid ?? "").trim();
+  const who = [nickname, uid ? `UID ${uid}` : ""].filter(Boolean).join(" · ");
+  const canVerify =
+    Number(retcode) === NOTE_VERIFY_RETCODE &&
+    String(error?.stage ?? "") === "daily_note" &&
+    Boolean(accountName);
+  const showCode = Boolean(codeText) && !message.includes(codeText);
+  const showHint = hint !== message;
+  return `<article class="note-error" role="alert">
+    <span class="note-error-icon" aria-hidden="true"><svg><use href="#i-alert"></use></svg></span>
+    <div class="note-error-copy">
+      <div class="note-error-head">
+        <strong class="note-error-title">${escapeHtml(title)}</strong>
+        ${who ? `<span class="note-error-who">${escapeHtml(who)}</span>` : ""}
+        ${showCode ? `<span class="note-error-code" title="接口错误码">错误码 ${escapeHtml(codeText)}</span>` : ""}
+      </div>
+      <p class="note-error-message">${escapeHtml(message)}</p>
+      ${
+        showHint
+          ? `<p class="note-error-hint"><svg aria-hidden="true"><use href="#i-info"></use></svg><span>${escapeHtml(hint)}</span></p>`
+          : ""
+      }
+    </div>
+    ${
+      canVerify
+        ? `<button class="primary note-error-retry" type="button" data-note-action="verify" data-note-account="${escapeAttr(accountName)}" data-note-uid="${escapeAttr(uid)}" title="完成米游社安全验证后重新查询">
+            <svg><use href="#i-shield"></use></svg><span>去验证</span>
+          </button>`
+        : `<button class="ghost note-error-retry" type="button" data-note-action="retry" title="重新查询实时便笺">
+            <svg><use href="#i-refresh"></use></svg><span>重试</span>
+          </button>`
+    }
+  </article>`;
+}
+
+function noteAccountHtml(account, accountIndex, queriedAt = 0) {
+  const name = String(account.name ?? "").trim() || "未命名账号";
+  const regionLabel = String(account.region_label ?? "").trim();
+  const roles = noteRolesOf(account);
+  const errors = noteErrorsOf(account);
+  const roleHtml = roles
+    .map((role) => noteRoleHtml(role, name, { queriedAt }))
+    .join("");
+  const errorHtml = errors.map((error) => noteErrorHtml(error, name)).join("");
+  let subHtml = `${roles.length} 位原神角色`;
+  if (errors.length) {
+    subHtml += ` · <span class="note-account-sub-warn">${errors.length} 条提示</span>`;
+  }
+  return `<section class="note-account" aria-labelledby="note-account-title-${accountIndex}">
+    <header class="note-account-head">
+      <span class="note-account-mark" aria-hidden="true">${escapeHtml(noteInitial(name, "账"))}</span>
+      <div class="note-account-copy">
+        <div class="note-account-title-row">
+          <h2 id="note-account-title-${accountIndex}">${escapeHtml(name)}</h2>
+          ${regionLabel ? `<span class="note-account-region">${escapeHtml(regionLabel)}</span>` : ""}
+        </div>
+        <p class="note-account-sub">${subHtml}</p>
+      </div>
+    </header>
+    ${roleHtml ? `<div class="note-role-grid">${roleHtml}</div>` : ""}
+    ${errorHtml ? `<div class="note-error-list">${errorHtml}</div>` : ""}
+    ${
+      !roleHtml && !errorHtml
+        ? `<p class="note-account-empty">该账号下暂无可查询的原神角色，可点击「刷新便笺」稍后重试。</p>`
+        : ""
+    }
+  </section>`;
+}
+
+function noteEmptyHtml(kind) {
+  if (kind === "no-accounts") {
+    return `<div class="note-state note-state--empty">
+      <span class="note-state-icon" aria-hidden="true"><svg><use href="#i-user"></use></svg></span>
+      <h3>还没有可查询的账号</h3>
+      <p>先在「签到」页添加并登录国服账号；绑定原神角色后，这里就会显示原粹树脂与洞天宝钱。</p>
+      <div class="note-state-actions">
+        <button class="primary" type="button" data-note-action="goto-dashboard">
+          <svg><use href="#i-user"></use></svg><span>前往账号管理</span>
+        </button>
+      </div>
+    </div>`;
+  }
+  return `<div class="note-state note-state--empty">
+    <span class="note-state-icon" aria-hidden="true"><svg><use href="#i-note"></use></svg></span>
+    <h3>暂无可查询的原神角色</h3>
+    <p>账号里还没有可用的国服原神角色。请确认账号已登录并绑定角色，然后重新查询或前往账号管理检查。</p>
+    <div class="note-state-actions">
+      <button class="primary" type="button" data-note-action="goto-dashboard">
+        <svg><use href="#i-user"></use></svg><span>前往账号管理</span>
+      </button>
+      <button class="ghost" type="button" data-note-action="retry">
+        <svg><use href="#i-refresh"></use></svg><span>重新查询</span>
+      </button>
+    </div>
+  </div>`;
+}
+
+function noteSkeletonHtml() {
+  const resource = `<div class="note-skeleton-resource">
+    <div class="note-skeleton-row">
+      <span class="sk sk-icon"></span>
+      <span class="sk" style="width:84px"></span>
+      <span class="sk" style="width:62px; margin-left:auto"></span>
+    </div>
+    <span class="sk sk-bar"></span>
+    <div class="note-skeleton-row">
+      <span class="sk" style="width:58%; max-width:150px"></span>
+      <span class="sk" style="width:72px; margin-left:auto"></span>
+    </div>
+  </div>`;
+  const card = `<div class="note-skeleton-card">
+    <div class="note-skeleton-role">
+      <span class="sk sk-avatar"></span>
+      <div class="note-skeleton-role-copy">
+        <span class="sk" style="width:34%; max-width:118px; height:13px"></span>
+        <span class="sk" style="width:52%; max-width:170px"></span>
+      </div>
+    </div>
+    <div class="note-skeleton-resources">${resource}${resource}</div>
+    <div class="note-skeleton-extra">
+      <span class="sk" style="width:76px"></span>
+      <span class="sk" style="width:76px"></span>
+      <span class="sk" style="width:76px"></span>
+    </div>
+  </div>`;
+  return `<div class="note-loading-block">
+    <p class="note-loading"><span class="note-loading-spin" aria-hidden="true"></span><span>正在查询实时便笺…</span></p>
+    <div class="note-skeleton" aria-hidden="true">
+      <div class="note-skeleton-account">
+        <div class="note-skeleton-account-head">
+          <span class="sk sk-account-mark"></span>
+          <div class="note-skeleton-account-copy">
+            <span class="sk" style="width:112px; height:13px"></span>
+            <span class="sk" style="width:150px"></span>
+          </div>
+        </div>
+        <div class="note-skeleton-grid">${card}${card}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function noteAnnounce(message) {
+  const el = $("noteAnnouncer");
+  if (!el) return;
+  if (noteAnnounceTimer) clearTimeout(noteAnnounceTimer);
+  el.textContent = "";
+  noteAnnounceTimer = setTimeout(() => {
+    noteAnnounceTimer = 0;
+    const target = $("noteAnnouncer");
+    if (target) target.textContent = message;
+  }, 40);
+}
+
+function noteSilenceAnnouncer() {
+  if (noteAnnounceTimer) {
+    clearTimeout(noteAnnounceTimer);
+    noteAnnounceTimer = 0;
+  }
+  const el = $("noteAnnouncer");
+  if (el) el.textContent = "";
+}
+
+function noteRenderLoadingState() {
+  const host = $("noteContent");
+  if (!host) return;
+  host.setAttribute("aria-busy", "true");
+  host.innerHTML = noteSkeletonHtml();
+  noteAnnounce("正在查询实时便笺。");
+}
+
+function noteRenderReadyState() {
+  const host = $("noteContent");
+  if (!host) return;
+  host.setAttribute("aria-busy", "false");
+  const data = noteData || {};
+  const accounts = noteAccountsOf(data);
+  let roleCount = 0;
+  let errorCount = 0;
+  accounts.forEach((account) => {
+    roleCount += noteRolesOf(account).length;
+    errorCount += noteErrorsOf(account).length;
+  });
+  if (!accounts.length) {
+    host.innerHTML = noteEmptyHtml("no-accounts");
+    noteAnnounce("便笺已更新：还没有可查询的账号。");
+    return;
+  }
+  if (roleCount === 0 && errorCount === 0) {
+    host.innerHTML = noteEmptyHtml("no-roles");
+    noteAnnounce("便笺已更新：暂无可查询的原神角色。");
+    return;
+  }
+  const queriedAt = noteQueriedAt(data);
+  const accountsHtml = accounts
+    .map((account, index) => noteAccountHtml(account, index, queriedAt))
+    .join("");
+  const hint =
+    roleCount === 0 && errorCount > 0
+      ? `<div class="note-inline-hint">
+          <svg aria-hidden="true"><use href="#i-info"></use></svg>
+          <span>本次没有获取到角色数据，下面是查询过程中返回的提示，可稍后重试。</span>
+        </div>`
+      : "";
+  host.innerHTML = `${hint}${accountsHtml}`;
+  noteAnnounce(`便笺已更新：共 ${roleCount} 位角色，${errorCount} 条提示。`);
+}
+
+function noteRenderErrorState() {
+  const host = $("noteContent");
+  if (!host) return;
+  host.setAttribute("aria-busy", "false");
+  host.innerHTML = `<div class="note-state note-state--error" role="alert">
+    <span class="note-state-icon" aria-hidden="true"><svg><use href="#i-alert"></use></svg></span>
+    <h3>便笺加载失败</h3>
+    <p>${escapeHtml(noteError || "查询实时便笺失败，请稍后重试。")}</p>
+    <div class="note-state-actions">
+      <button class="primary" type="button" data-note-action="retry">
+        <svg><use href="#i-refresh"></use></svg><span>重试</span>
+      </button>
+    </div>
+  </div>`;
+}
+
+function noteErrorMessage(error) {
+  const status = Number(error?.status) || 0;
+  const raw = String(error?.message ?? "").trim();
+  if (status === 401 || raw === "未登录") {
+    return "登录状态已失效，请刷新页面重新登录后再试。";
+  }
+  if (error instanceof SyntaxError || /Unexpected token|not valid JSON|JSON/i.test(raw)) {
+    return "服务返回的数据格式异常，请稍后重试。";
+  }
+  if (
+    !raw ||
+    /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed/i.test(raw)
+  ) {
+    return status ? `查询失败（HTTP ${status}），请稍后重试。` : "无法连接服务，请检查网络后重试。";
+  }
+  return raw;
+}
+
+async function loadDailyNote({ autoVerify = true } = {}) {
+  if (noteLoading) return;
+  const seq = ++noteLoadSeq;
+  noteRequested = true;
+  noteLoading = true;
+  noteError = "";
+  noteData = null;
+  noteUpdateControls();
+  noteRenderLoadingState();
+  noteRenderSummary();
+  renderNotePreview();
+  try {
+    const data = await api("/api/daily-note", { cache: "no-store" });
+    if (seq !== noteLoadSeq) return;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("服务返回的数据格式异常，请稍后重试。");
+    }
+    if (data.ok === false) {
+      throw new Error(String(data.error || "便笺查询失败，请稍后重试。"));
+    }
+    noteData = data;
+    const queriedAt = noteQueriedAt(data);
+    noteServerOffset = queriedAt > 0 ? queriedAt - Date.now() / 1000 : 0;
+    noteLoading = false;
+    noteRenderReadyState();
+    noteRenderSummary();
+    renderNotePreview();
+    if (!noteVerificationTargets(data).length) {
+      noteLastVerifySignature = "";
+    }
+    if (activeView === NOTE_VIEW) {
+      updateNoteLive();
+      if (autoVerify) maybeAutoVerifyNote();
+    }
+  } catch (error) {
+    if (seq !== noteLoadSeq) return;
+    noteLoading = false;
+    noteData = null;
+    noteError = noteErrorMessage(error);
+    noteSilenceAnnouncer();
+    noteRenderErrorState();
+    noteRenderSummary();
+    renderNotePreview();
+  } finally {
+    if (seq === noteLoadSeq) noteUpdateControls();
+  }
+}
+
+function ensureNoteLoaded() {
+  if (noteRequested || noteLoading) return;
+  loadDailyNote();
+}
+
+function updateNoteLive() {
+  if (noteLoading || !noteData) return;
+  if (activeView === NOTE_VIEW) noteRenderNextFullSummary();
+  document.querySelectorAll("[data-note-until]").forEach((el) => {
+    const until = noteNumber(el.dataset.noteUntil, 0);
+    const wasFull = until <= 0;
+    const remaining = until > 0 ? until - noteNow() : 0;
+    const isFull = remaining <= 0;
+    el.classList.toggle("is-full", isFull);
+    const text = el.querySelector("[data-note-countdown-text]");
+    if (text) {
+      if (isFull) text.textContent = wasFull ? "已回满" : "已到回满时间";
+      else text.textContent = noteFormatRemaining(remaining);
+    }
+    el.title = isFull
+      ? wasFull
+        ? "已回满"
+        : "按查询时的回满时间推算，请刷新便笺核实当前数值"
+      : `预计 ${noteFormatDateTime(until)} 回满`;
+  });
+}
+
+function maybeAutoVerifyNote() {
+  if (activeView !== NOTE_VIEW || noteLoading || noteVerifying || !noteData) return;
+  const next = noteVerificationTargets(noteData).find(
+    (target) => target.signature !== noteLastVerifySignature,
+  );
+  if (!next) return;
+  noteLastVerifySignature = next.signature;
+  startNoteVerification(next.accountName, next.error);
+}
+
+async function startNoteVerification(accountName, error) {
+  if (noteVerifying) return;
+  noteVerifying = true;
+  const payload = {
+    account: String(accountName || ""),
+    uid: String(error?.uid ?? "").trim(),
+    server: String(error?.server ?? "").trim(),
+    trace_id: String(error?.trace_id ?? "").trim(),
+  };
+  showToast("正在发起米游社安全验证…");
+  try {
+    const started = await api("/api/daily-note/verification/start", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (!started?.ok || !started?.id || !started?.captcha) {
+      throw new Error("米游社没有返回有效的验证任务，请稍后重试");
+    }
+    if (activeView !== NOTE_VIEW) {
+      // 申请验证期间用户已切走：不要在其它页面弹窗；清掉去重标记，切回便笺时再自动发起。
+      noteLastVerifySignature = "";
+      return;
+    }
+    await loadScriptOnce("https://static.geetest.com/static/js/gt.0.4.9.js");
+    await loadScriptOnce("https://static.geetest.com/v4/gt4.js");
+    if (activeView !== NOTE_VIEW) {
+      noteLastVerifySignature = "";
+      return;
+    }
+    let validate;
+    try {
+      validate = await showGeetestDialog(started.captcha, {
+        title: "米游社安全验证",
+        subtitle: "请完成安全验证，通过后将自动重新查询实时便笺",
+      });
+    } catch (dialogError) {
+      if (/取消/.test(String(dialogError?.message || ""))) {
+        showToast("已取消安全验证");
+        return;
+      }
+      throw dialogError;
+    }
+    if (!validate || typeof validate !== "object") {
+      throw new Error("安全验证没有返回结果，请重试");
+    }
+    const completed = await api("/api/daily-note/verification/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        id: started.id,
+        geetest_challenge: String(validate.geetest_challenge || validate.challenge || ""),
+        geetest_validate: String(validate.geetest_validate || validate.validate || ""),
+        geetest_seccode: String(validate.geetest_seccode || validate.seccode || ""),
+      }),
+    });
+    if (!completed?.ok) {
+      throw new Error("人机验证未通过，请重试");
+    }
+    showToast("安全验证已通过，正在重新查询实时便笺…");
+    await loadDailyNote({ autoVerify: false });
+  } catch (verifyError) {
+    showToast(`安全验证失败：${verifyError?.message || "请稍后重试"}`);
+  } finally {
+    noteVerifying = false;
+  }
+}
+
+// ---- 首页便笺预览：与便笺页共享 noteData / 加载器 / 倒计时 -------------------
+function notePreviewCountdown(state) {
+  if (state.full) {
+    return { cls: " is-full", attr: ' data-note-until="0"', title: "已回满", text: "已回满" };
+  }
+  if (state.known && state.fullAt > 0) {
+    return {
+      cls: "",
+      attr: ` data-note-until="${Math.round(state.fullAt)}"`,
+      title: `预计 ${noteFormatDateTime(state.fullAt)} 回满`,
+      text: noteFormatRemaining(state.fullAt - noteNow()),
+    };
+  }
+  return {
+    cls: " is-unknown",
+    attr: "",
+    title: "接口没有给出回满时间",
+    text: "回满时间未知",
+  };
+}
+
+function notePreviewResourceHtml(kind, resource, { roleLabel = "", fetchedAt = 0 } = {}) {
+  const isCoin = kind === "home_coin";
+  const title = isCoin ? "洞天财瓮" : "原粹树脂";
+  const icon = isCoin ? "i-teapot" : "i-resin";
+  const rowClass = isCoin ? "note-preview-res--coin" : "note-preview-res--resin";
+  const tag = isCoin ? `<span class="note-preview-tag">洞天宝钱</span>` : "";
+  const state = noteResourceState(resource, fetchedAt);
+  if (!state) {
+    return `<div class="note-preview-res ${rowClass} note-preview-res--empty">
+      <span class="note-preview-res-icon" aria-hidden="true"><svg><use href="#${icon}"></use></svg></span>
+      <span class="note-preview-res-label">${title}</span>${tag}
+      <span class="note-preview-res-empty">${isCoin ? "暂未开启洞天" : "暂未获取到树脂数据"}</span>
+    </div>`;
+  }
+  const percent = Math.min(100, Math.max(0, (state.current / state.max) * 100));
+  const percentText = `${Math.round(percent * 10) / 10}%`;
+  const ariaNow = Math.min(state.current, state.max);
+  const countdown = notePreviewCountdown(state);
+  const valueText = `${state.current} / ${state.max}，${
+    state.full ? "已回满" : state.known ? countdown.text : "回满时间未知"
+  }`;
+  return `<div class="note-preview-res ${rowClass}">
+    <span class="note-preview-res-icon" aria-hidden="true"><svg><use href="#${icon}"></use></svg></span>
+    <span class="note-preview-res-label">${title}</span>${tag}
+    <span class="note-preview-res-value"><strong>${state.current}</strong><span> / ${state.max}</span></span>
+    <span class="note-preview-mini-bar" role="progressbar" aria-label="${escapeAttr(roleLabel ? `${roleLabel}的${title}` : title)}" aria-valuemin="0" aria-valuemax="${state.max}" aria-valuenow="${ariaNow}" aria-valuetext="${escapeAttr(valueText)}">
+      <span class="note-preview-mini-fill${state.current > 0 ? " has-value" : ""}" style="width:${percentText}"></span>
+    </span>
+    <span class="note-countdown note-preview-countdown${countdown.cls}"${countdown.attr} title="${escapeAttr(countdown.title)}">
+      <svg class="note-countdown-clock" aria-hidden="true"><use href="#i-clock"></use></svg>
+      <svg class="note-countdown-check" aria-hidden="true"><use href="#i-check"></use></svg>
+      <span data-note-countdown-text>${escapeHtml(countdown.text)}</span>
+    </span>
+  </div>`;
+}
+
+function notePreviewRoleHtml(role, accountName, queriedAt = 0) {
+  const nickname = String(role.nickname ?? "").trim() || "未命名角色";
+  const uid = String(role.uid ?? "").trim();
+  const serverName = String(role.server_name ?? role.server ?? "").trim();
+  const fetchedAt = noteNumber(role.fetched_at, 0) || noteNumber(queriedAt, 0);
+  const tone = notePickTone(`${uid}:${nickname}`);
+  const initial = noteInitial(nickname, "旅");
+  const metaParts = [];
+  if (serverName) metaParts.push(serverName);
+  if (accountName) metaParts.push(`账号 ${accountName}`);
+  const metaText = metaParts.join(" · ");
+  const roleLabel = accountName ? `${nickname}（${accountName}）` : nickname;
+  return `<article class="note-preview-role" role="listitem">
+    <div class="note-preview-role-head">
+      <span class="note-preview-avatar note-tone-${tone}" aria-hidden="true">${escapeHtml(initial)}</span>
+      <strong class="note-preview-name" title="${escapeAttr(nickname)}">${escapeHtml(nickname)}</strong>
+      ${
+        metaText
+          ? `<span class="note-preview-meta" title="${escapeAttr(metaText)}">${escapeHtml(metaText)}</span>`
+          : ""
+      }
+    </div>
+    ${notePreviewResourceHtml("resin", role.resin, { roleLabel, fetchedAt })}
+    ${notePreviewResourceHtml("home_coin", role.home_coin, { roleLabel, fetchedAt })}
+  </article>`;
+}
+
+function notePreviewAlertsHtml(data) {
+  const accounts = noteAccountsOf(data);
+  const targets = noteVerificationTargets(data);
+  const targetErrors = new Set(targets.map((target) => target.error));
+  const otherErrors = [];
+  accounts.forEach((account) => {
+    noteErrorsOf(account).forEach((error) => {
+      if (!targetErrors.has(error)) otherErrors.push(error);
+    });
+  });
+  const parts = [];
+  if (targets.length) {
+    const accountCount = new Set(targets.map((target) => target.accountName)).size;
+    let badge = "1 个账号";
+    let detail = "在便笺页完成米游社安全验证后会自动重新查询；也可以先在米游社 App 打开一次「实时便笺」。";
+    if (accountCount > 1) {
+      badge = `${accountCount} 个账号`;
+      detail = `${accountCount} 个账号需要完成米游社安全验证，完成后会自动重新查询。`;
+    } else if (targets.length > 1) {
+      badge = `${targets.length} 个角色`;
+      detail = `该账号有 ${targets.length} 个角色需要完成米游社安全验证，完成后会自动重新查询。`;
+    }
+    parts.push(`<div class="note-preview-alert note-preview-alert--verify" role="alert">
+      <span class="note-preview-alert-icon" aria-hidden="true"><svg><use href="#i-shield"></use></svg></span>
+      <div class="note-preview-alert-copy">
+        <div class="note-preview-alert-head">
+          <strong>需要完成人机验证</strong>
+          <span class="note-preview-alert-badge">${escapeHtml(badge)}</span>
+        </div>
+        <span class="note-preview-alert-detail">${escapeHtml(detail)}</span>
+      </div>
+      <button class="primary note-preview-verify-btn" type="button" data-note-preview-action="verify" title="前往便笺页完成米游社安全验证">
+        <svg><use href="#i-shield"></use></svg><span>去验证</span>
+      </button>
+    </div>`);
+  }
+  if (otherErrors.length) {
+    const first = otherErrors[0];
+    const message = String(first?.message ?? "").trim() || "查询失败，请稍后重试。";
+    const hint = String(first?.hint ?? "").trim();
+    const count = otherErrors.length;
+    const title = count > 1 ? `${count} 条查询提示` : message;
+    const detail =
+      count > 1
+        ? `${message}（其余 ${count - 1} 条请查看完整便笺）`
+        : hint || "可刷新重试，或查看完整便笺。";
+    parts.push(`<div class="note-preview-alert note-preview-alert--error" role="alert">
+      <span class="note-preview-alert-icon" aria-hidden="true"><svg><use href="#i-alert"></use></svg></span>
+      <div class="note-preview-alert-copy">
+        <div class="note-preview-alert-head">
+          <strong>${escapeHtml(title)}</strong>
+          ${count === 1 ? `<span class="note-preview-alert-badge">1 条提示</span>` : ""}
+        </div>
+        <span class="note-preview-alert-detail"${detail.length > 28 ? ` title="${escapeAttr(detail)}"` : ""}>${escapeHtml(detail)}</span>
+      </div>
+      <button class="ghost note-preview-alert-link" type="button" data-note-preview-action="open-note" title="查看完整便笺">
+        <span>查看完整便笺</span>
+      </button>
+    </div>`);
+  }
+  return parts.join("");
+}
+
+function notePreviewEmptyHtml(kind) {
+  if (kind === "no-accounts") {
+    return `<div class="note-preview-state note-preview-state--empty" role="status">
+      <span class="note-preview-state-icon" aria-hidden="true"><svg><use href="#i-user"></use></svg></span>
+      <div class="note-preview-state-copy">
+        <strong>还没有可查询的账号</strong>
+        <span>添加并登录国服账号后，这里会显示原粹树脂与洞天财瓮。</span>
+      </div>
+    </div>`;
+  }
+  return `<div class="note-preview-state note-preview-state--empty" role="status">
+    <span class="note-preview-state-icon" aria-hidden="true"><svg><use href="#i-note"></use></svg></span>
+    <div class="note-preview-state-copy">
+      <strong>暂无可查询的原神角色</strong>
+      <span>请确认账号已登录并绑定国服原神角色，然后刷新重试。</span>
+    </div>
+  </div>`;
+}
+
+function notePreviewIdleHtml() {
+  return `<div class="note-preview-state note-preview-state--idle">
+    <span class="note-preview-state-icon" aria-hidden="true"><svg><use href="#i-note"></use></svg></span>
+    <div class="note-preview-state-copy">
+      <strong>便笺预览还没有加载</strong>
+      <span>点击「刷新」获取原粹树脂与洞天财瓮的最新状态。</span>
+    </div>
+  </div>`;
+}
+
+function notePreviewErrorStateHtml() {
+  return `<div class="note-preview-state note-preview-state--error" role="alert">
+    <span class="note-preview-state-icon" aria-hidden="true"><svg><use href="#i-alert"></use></svg></span>
+    <div class="note-preview-state-copy">
+      <strong>便笺加载失败</strong>
+      <span>${escapeHtml(noteError || "查询实时便笺失败，请稍后重试。")}</span>
+    </div>
+    <button class="ghost note-preview-state-btn" type="button" data-note-preview-action="retry" title="重新查询实时便笺">
+      <svg><use href="#i-refresh"></use></svg><span>重试</span>
+    </button>
+  </div>`;
+}
+
+function notePreviewSkeletonHtml() {
+  const skRole = `<div class="note-preview-sk-role">
+    <div class="note-preview-sk-row">
+      <span class="sk sk-mini-avatar"></span>
+      <span class="sk" style="width:66px"></span>
+      <span class="sk" style="width:82px; margin-left:auto"></span>
+    </div>
+    <div class="note-preview-sk-row">
+      <span class="sk sk-mini-icon"></span>
+      <span class="sk" style="width:42px"></span>
+      <span class="sk" style="width:52px; margin-left:auto"></span>
+      <span class="sk sk-mini-bar"></span>
+    </div>
+    <div class="note-preview-sk-row">
+      <span class="sk sk-mini-icon"></span>
+      <span class="sk" style="width:42px"></span>
+      <span class="sk" style="width:52px; margin-left:auto"></span>
+      <span class="sk sk-mini-bar"></span>
+    </div>
+  </div>`;
+  return `<div class="note-preview-loading-block">
+    <p class="note-preview-loading" role="status"><span class="note-loading-spin" aria-hidden="true"></span><span>正在查询实时便笺…</span></p>
+    <div class="note-preview-skeleton" aria-hidden="true">${skRole}${skRole}</div>
+  </div>`;
+}
+
+function notePreviewFooterHtml() {
+  let updatedText = "尚未查询";
+  let updatedTitle = "";
+  if (noteLoading) {
+    updatedText = "正在更新…";
+  } else if (noteError) {
+    updatedText = "更新失败";
+  } else if (noteData) {
+    const at = noteQueriedAt(noteData);
+    updatedText = at ? `更新于 ${noteFormatDateTime(at, { withYear: false })}` : "更新时间未知";
+    updatedTitle = at ? noteFormatDateTime(at) : "";
+  } else if (noteRequested) {
+    updatedText = "尚未更新";
+  }
+  const loadingAttr = noteLoading ? ` disabled aria-busy="true"` : "";
+  return `<div class="note-preview-foot">
+    <span class="note-preview-updated"${updatedTitle ? ` title="${escapeAttr(updatedTitle)}"` : ""}>
+      <svg aria-hidden="true"><use href="#i-clock"></use></svg>${escapeHtml(updatedText)}
+    </span>
+    <div class="note-preview-actions">
+      <button class="ghost note-preview-refresh${noteLoading ? " is-loading" : ""}" id="notePreviewRefreshBtn" type="button" data-note-preview-action="refresh" aria-label="刷新便笺预览" title="重新查询实时便笺"${loadingAttr}>
+        <svg><use href="#i-refresh"></use></svg><span id="notePreviewRefreshLabel">${noteLoading ? "查询中…" : "刷新"}</span>
+      </button>
+      <button class="ghost note-preview-open" type="button" data-note-preview-action="open-note" title="打开完整便笺页查看更多信息">
+        <span>查看完整便笺</span><span class="note-preview-arrow" aria-hidden="true">→</span>
+      </button>
+    </div>
+  </div>`;
+}
+
+function renderNotePreview() {
+  const host = $("notePreview");
+  if (!host) return;
+  const footer = notePreviewFooterHtml();
+  if (noteLoading) {
+    host.setAttribute("aria-busy", "true");
+    host.innerHTML = `${notePreviewSkeletonHtml()}${footer}`;
+    return;
+  }
+  host.setAttribute("aria-busy", "false");
+  if (noteError) {
+    host.innerHTML = `${notePreviewErrorStateHtml()}${footer}`;
+    return;
+  }
+  if (!noteData) {
+    host.innerHTML = `${notePreviewIdleHtml()}${footer}`;
+    return;
+  }
+  const accounts = noteAccountsOf(noteData);
+  let roleCount = 0;
+  let errorCount = 0;
+  accounts.forEach((account) => {
+    roleCount += noteRolesOf(account).length;
+    errorCount += noteErrorsOf(account).length;
+  });
+  if (!accounts.length) {
+    host.innerHTML = `${notePreviewEmptyHtml("no-accounts")}${footer}`;
+    return;
+  }
+  if (roleCount === 0 && errorCount === 0) {
+    host.innerHTML = `${notePreviewEmptyHtml("no-roles")}${footer}`;
+    return;
+  }
+  const queriedAt = noteQueriedAt(noteData);
+  const roleHtml = [];
+  accounts.forEach((account) => {
+    const accountName = String(account.name ?? "").trim();
+    noteRolesOf(account).forEach((role) => {
+      roleHtml.push(notePreviewRoleHtml(role, accountName, queriedAt));
+    });
+  });
+  const alertsHtml = notePreviewAlertsHtml(noteData);
+  const rolesHtml = roleHtml.length
+    ? `<div class="note-preview-list" role="list" aria-label="角色便笺" tabindex="0">${roleHtml.join("")}</div>`
+    : "";
+  const noRoleHint =
+    roleCount === 0 && alertsHtml
+      ? `<p class="note-preview-mutedline">本次没有获取到角色数据，下面是查询提示。</p>`
+      : "";
+  const alerts = alertsHtml ? `<div class="note-preview-alerts">${alertsHtml}</div>` : "";
+  host.innerHTML = `<p class="note-sr-only" role="status">${escapeHtml(
+    `便笺预览已更新：共 ${roleCount} 位角色，${errorCount} 条提示。`,
+  )}</p>${noRoleHint}${rolesHtml}${alerts}${footer}`;
+}
+
+function bindNoteEvents() {
+  const refresh = $("noteRefreshBtn");
+  if (refresh) {
+    refresh.addEventListener("click", () => {
+      if (noteLoading) return;
+      noteLastVerifySignature = "";
+      loadDailyNote();
+    });
+  }
+  const host = $("noteContent");
+  if (host) {
+    host.addEventListener("click", (event) => {
+      const target = event.target?.closest?.("[data-note-action]");
+      if (!target || target.disabled) return;
+      const action = target.dataset.noteAction;
+      if (action === "retry") {
+        noteLastVerifySignature = "";
+        loadDailyNote();
+      } else if (action === "verify") {
+        const accountName = String(target.dataset.noteAccount || "");
+        const uid = String(target.dataset.noteUid || "");
+        const found = noteFindVerificationTarget(accountName, uid);
+        if (found) {
+          startNoteVerification(found.accountName, found.error);
+        } else {
+          showToast("该验证任务已失效，请点击「刷新便笺」后重试");
+        }
+      } else if (action === "goto-dashboard") {
+        switchView("dashboard");
+      }
+    });
+  }
+  const preview = $("notePreview");
+  if (preview) {
+    preview.addEventListener("click", (event) => {
+      const target = event.target?.closest?.("[data-note-preview-action]");
+      if (!target || target.disabled) return;
+      const action = target.dataset.notePreviewAction;
+      if (action === "refresh" || action === "retry") {
+        if (noteLoading) return;
+        noteLastVerifySignature = "";
+        loadDailyNote();
+      } else if (action === "verify") {
+        // 清掉上次已尝试的验证标记，让进入便笺页时的既有自动弹窗重新触发；不额外发 GET。
+        noteLastVerifySignature = "";
+        switchView("note");
+      } else if (action === "open-note") {
+        switchView("note");
+      }
+    });
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) updateNoteLive();
+    });
+  }
+  renderNotePreview();
+}
+
+function bindEvents() {
+  bindDeviceEvents();
+  bindUpdateEvents();
+  bindDesktopEvents();
+  bindExternalLinks();
+  document.querySelectorAll("summary button, summary input")
+      .forEach((control) => {
+        control.addEventListener("click", (event) => event.stopPropagation());
+      });
+  bindShopEvents();
+  bindNoteEvents();
+  document.addEventListener("change", (event) => {
+    if (event.target?.matches?.("[data-account-cloud-game]")) {
+      syncAccountCloudBadge(event.target.closest(".account-row"));
+    }
+    if (event.target?.matches?.("[data-autosave]")) {
+      scheduleAutoSave();
+    }
+  });
+  document.addEventListener("input", (event) => {
+    if (
+        event.target?.matches?.(
+            'input[type="time"][data-autosave], input[type="datetime-local"][data-autosave], input[type="number"][data-autosave], input[type="text"][data-autosave], select[data-autosave]',
+        )
+    ) {
+      scheduleAutoSave();
+    }
+  });
+  $("refreshBtn").addEventListener("click", () => {
+    refreshDashboard();
+  });
+  $("runBtn").addEventListener("click", () =>
+      runNow().catch((error) => showToast(error.message)),
+  );
+  $("logs").addEventListener("scroll", () => {
+    logsPinnedToBottom = isScrolledNearBottom($("logs"));
+  });
+  document.querySelectorAll("[data-view]").forEach((button) => {
+    button.addEventListener("click", () => switchView(button.dataset.view));
+  });
+
+}
+
+bindEvents();
+initPanelState();
+if (typeof window !== "undefined") {
+  window.addEventListener("scroll", scheduleLogFit, { passive: true });
+  window.addEventListener("resize", scheduleLogFit);
+}
+switchView(activeView, { animate: false });
+
+// ---------------------------------------------------------------------------
+// 认证流程
+// ---------------------------------------------------------------------------
+function isAuthError(error) {
+  return error?.message === "未登录" || error?.status === 401;
+}
+
+async function checkAuthAndInit() {
+  try {
+    const authStatus = await api("/api/auth/status");
+    if (!authStatus.need_auth) {
+      startApp();
+      return;
+    }
+    // 需要认证时，先试探一个受保护接口判断 session 是否仍然有效
+    try {
+      await api("/api/config");
+      startApp();
+    } catch {
+      showAuthPage(authStatus.password_set);
+    }
+  } catch {
+    startApp();
+  }
+}
+
+function showAuthPage(passwordSet) {
+  const shell = document.querySelector(".shell");
+  shell.style.display = "none";
+
+  const subtitle = passwordSet ? "请输入访问密码" : "首次使用，请设置外网访问密码";
+  const buttonText = passwordSet ? "登录" : "设置密码";
+  const inputPlaceholder = passwordSet ? "输入密码" : "设置密码（至少 8 位）";
+
+  const overlay = document.createElement("div");
+  overlay.className = "auth-overlay";
+  overlay.id = "authOverlay";
+  overlay.innerHTML = `
+    <div class="auth-card">
+      <span class="brand-mark">
+        <img src="/assets/momo-logo.png" alt="MoMoLauncher" />
+      </span>
+      <h2>MoMoLauncher</h2>
+      <p class="auth-subtitle">${subtitle}</p>
+      <input id="authPassword" type="password" placeholder="${inputPlaceholder}" autocomplete="current-password" />
+      <button class="primary" id="authSubmit" type="button">${buttonText}</button>
+      <p class="auth-error" id="authError"></p>
+    </div>
+  `;
+  document.body.insertBefore(overlay, document.querySelector(".toast"));
+
+  const passwordInput = document.getElementById("authPassword");
+  const submitBtn = document.getElementById("authSubmit");
+  const errorEl = document.getElementById("authError");
+
+  const submit = async () => {
+    const password = passwordInput.value.trim();
+    if (!password) {
+      errorEl.textContent = "请输入密码";
+      return;
+    }
+    if (!passwordSet && password.length < 8) {
+      errorEl.textContent = "密码至少 8 位";
+      return;
+    }
+    submitBtn.disabled = true;
+    errorEl.textContent = "";
+    try {
+      const endpoint = passwordSet ? "/api/auth/login" : "/api/auth/setup";
+      await api(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      overlay.remove();
+      shell.style.display = "";
+      startApp();
+    } catch (error) {
+      errorEl.textContent = error.message || "操作失败";
+      submitBtn.disabled = false;
+    }
+  };
+
+  submitBtn.addEventListener("click", submit);
+  passwordInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") submit();
+  });
+  passwordInput.focus();
+}
+
+function startApp() {
+  // 首次渲染和重新登录后都按当前账号查询，浏览器后退恢复页面时也更新一次。
+  accountBalances.clear();
+  window.onpageshow = (event) => {
+    if (event.persisted) refreshAccountBalances();
+  };
+  initSelectArrows()
+  injectArrowSymbol()
+  loadConfig()
+    .then(() => {
+      // 账号面板就绪后自动加载一次首页便笺预览；进入便笺页时复用同一份 noteData，不再重复请求。
+      ensureNoteLoaded();
+      return refreshStatus();
+    })
+    .catch((error) => {
+      if (isAuthError(error)) {
+        checkAuthAndInit();
+        return;
+      }
+      showToast(error.message);
+    });
+  setInterval(updateShopCountdowns, 1000);
+  setInterval(updateNoteLive, 1000);
+  setInterval(() => {
+    refreshStatus().catch((error) => {
+      if (isAuthError(error)) {
+        checkAuthAndInit();
+      }
+    });
+  }, 3000);
+  scheduleStarPrompt();
+}
+
+checkAuthAndInit();

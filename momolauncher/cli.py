@@ -1,0 +1,286 @@
+# -*- coding: utf-8 -*-
+"""命令行界面。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import sys
+
+from . import __version__
+from .auth.login import QRLogin, print_qrcode
+from .core import cookies
+from .core import device as devicelib
+from .core.config import (
+    create_config,
+    credentials_path,
+    load_config,
+    log_path,
+    save_config,
+    upsert_account,
+)
+from .core.http import ApiClient
+from .core.logs import append_log, configure_logger, format_line
+from .service.daily_note import format_daily_notes_text, query_daily_notes
+from .service.runner import run_tasks
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="MoMoLauncher", description="MoMoLauncher：米游社签到、便笺与商品兑换工具")
+    parser.add_argument("-c", "--config", default="config.yaml", help="配置文件路径，默认 config.yaml")
+    parser.add_argument("-v", "--version", action="version", version=f"MoMoLauncher {__version__}")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init_parser = subparsers.add_parser("init", help="生成默认配置")
+    init_parser.add_argument("--force", action="store_true", help="覆盖已有配置")
+
+    login_parser = subparsers.add_parser("login", help="米游社 APP 扫码登录并写入凭证")
+    login_parser.add_argument("--account", default="main", help="账号名，默认 main")
+    login_parser.add_argument("--timeout", type=int, default=120, help="扫码等待秒数，默认 120")
+    login_parser.add_argument("--no-image", action="store_true", help="不保存 qrcode.png")
+
+    run_parser = subparsers.add_parser("run", help="执行签到任务")
+    run_parser.add_argument("--account", help="只执行指定账号，默认执行全部账号")
+    run_parser.add_argument("--games-only", action="store_true", help="只执行游戏社区签到和云游戏签到")
+    run_parser.add_argument("--bbs-only", action="store_true", help="只执行米游币社区任务")
+    run_parser.add_argument("--game", action="append", help="只执行指定游戏，可重复传入")
+
+    serve_parser = subparsers.add_parser("serve", help="启动常驻 Web 控制台和每日调度器")
+    serve_parser.add_argument("--host", default=None, help="监听地址，默认读取配置文件")
+    serve_parser.add_argument("--port", type=int, default=None, help="监听端口，默认读取配置文件")
+    serve_parser.add_argument(
+        "--open-browser",
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="服务启动后自动在默认浏览器打开 Web 控制台",
+    )
+
+    subparsers.add_parser("show", help="显示当前启用配置摘要")
+
+    note_parser = subparsers.add_parser(
+        "note",
+        aliases=["daily-note"],
+        help="查询原神原粹树脂与洞天财瓮（只读）",
+    )
+    note_parser.add_argument("--account", help="只查询指定账号，默认查询全部账号")
+    note_parser.add_argument("--json", action="store_true", help="输出 JSON，便于脚本处理")
+
+    update_parser = subparsers.add_parser("update", help="检查 GitHub Release 是否有新版本（只提示下载，不自动安装）")
+    update_parser.add_argument("--check", action="store_true", help="仅检查更新并打印版本信息")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    config_path = pathlib.Path(args.config)
+    try:
+        if args.command == "init":
+            return command_init(config_path, args.force)
+        if args.command == "login":
+            return command_login(config_path, args.account, args.timeout, not args.no_image)
+        if args.command == "run":
+            return command_run(config_path, args.account, args.games_only, args.bbs_only, args.game)
+        if args.command == "serve":
+            return command_serve(config_path, args.host, args.port, args.open_browser)
+        if args.command == "show":
+            return command_show(config_path)
+        if args.command in ("note", "daily-note"):
+            return command_note(config_path, args.account, args.json)
+        if args.command == "update":
+            return command_update(config_path, check_only=args.check)
+    except Exception as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def command_init(config_path: pathlib.Path, force: bool) -> int:
+    created = create_config(config_path, force=force)
+    print(f"已生成配置: {created.resolve()}")
+    print("填写 cookie/stoken，或运行 `python main.py login` 扫码写入凭证。")
+    return 0
+
+
+def command_login(config_path: pathlib.Path, account_name: str, timeout: int, save_image: bool) -> int:
+    config = load_config(config_path)
+    device = config["device"]
+    image_path = config_path.parent / "qrcode.png" if save_image else None
+    with ApiClient() as client:
+        ok, reason = devicelib.ensure_device_fp(client, device)
+        if not ok:
+            print(f"[提示] device_fp 暂时无法获取（{reason}），登录请求将不带 x-rpc-device_fp")
+        login = QRLogin(client, device)
+        url, ticket = login.fetch()
+        print("请用米游社 APP 扫码：我的 -> 左上角扫一扫")
+        print_qrcode(url, image_path=image_path)
+        if image_path:
+            print(f"二维码图片已保存: {image_path.resolve()}")
+        scan = login.wait(ticket, timeout=timeout)
+        account_data = {**scan, **login.get_additional_tokens(scan["stoken"], scan["mid"])}
+        account_data["cookie"] = cookies.build_cookie(
+            account_data["stuid"],
+            account_data["mid"],
+            account_data["ltoken"],
+            account_data["cookie_token"],
+        )
+    upsert_account(config, account_name, account_data)
+    save_config(config_path, config)
+    print(f"账号 {account_name} 凭证已写入: {credentials_path(config_path, config).resolve()}")
+    return 0
+
+
+def command_run(
+    config_path: pathlib.Path,
+    account_name: str | None,
+    games_only: bool,
+    bbs_only: bool,
+    only_games: list[str] | None,
+) -> int:
+    if games_only and bbs_only:
+        raise ValueError("--games-only 和 --bbs-only 不能同时使用")
+    config = load_config(config_path)
+    log_file = log_path(config_path, config)
+    configure_logger(log_file)
+    append_log(log_file, format_line("开始执行签到任务", "cli"), component="cli")
+    run_tasks(
+        config,
+        str(config_path),
+        account_name,
+        games_only,
+        bbs_only,
+        only_games,
+        emit_component=lambda message, component: append_log(
+            log_file,
+            format_line(message, component),
+            component=component,
+        ),
+    )
+    append_log(log_file, format_line("签到任务执行完成", "cli"), component="cli")
+    return 0
+
+
+def command_serve(
+    config_path: pathlib.Path,
+    host: str | None,
+    port: int | None,
+    open_browser: bool = False,
+) -> int:
+    from .service.web import serve
+
+    config = load_config(config_path)
+    web = config.get("web", {})
+    effective_host = host or str(web.get("host", "127.0.0.1"))
+    effective_port = port or int(web.get("port", 5890))
+    serve(config_path, effective_host, effective_port, open_browser=open_browser)
+    return 0
+
+
+def command_show(config_path: pathlib.Path) -> int:
+    config = load_config(config_path)
+    accounts = ", ".join(str(item.get("name", "未命名")) for item in config.get("accounts", []))
+    games = ", ".join(config.get("games", {}).get("enabled", []))
+    cloud_games = ", ".join(config.get("cloud_games", {}).get("enabled", []))
+    enabled_cloud_games = set(config.get("cloud_games", {}).get("enabled", []))
+    cloud_account_count = sum(
+        1
+        for account in config.get("accounts", [])
+        if any(
+            key in enabled_cloud_games
+            for key in ((account.get("cloud_games") or {}).get("enabled") or [])
+        )
+    )
+    print(f"配置文件: {config_path.resolve()}")
+    print(f"总开关: {config.get('enable', True)}")
+    print(f"账号: {accounts}")
+    print(f"游戏社区签到: {config.get('features', {}).get('game_checkin', True)} ({games})")
+    print(
+        f"云游戏签到: {config.get('features', {}).get('cloud_game_checkin', False)} "
+        f"({cloud_games or '未选择'}; 已勾选 {cloud_account_count} 个账号)"
+    )
+    print(f"米游币社区任务: {config.get('features', {}).get('bbs_tasks', False)}")
+    print("实时便笺: 仅手动查询（Web「便笺」页或 `python main.py note`）")
+    schedule = config.get("schedule", {})
+    print(
+        "每日调度: "
+        f"{schedule.get('enable', True)} "
+        f"{schedule.get('time', '09:00')} +/- {schedule.get('jitter_minutes', 45)} 分钟"
+    )
+    desktop = config.get("desktop", {})
+    print(
+        "桌面设置: "
+        f"关闭行为={desktop.get('close_behavior', 'minimize_to_taskbar')}，"
+        f"开机自启={desktop.get('autostart', False)}，"
+        f"原神路径={desktop.get('game_path') or '（未设置，读取 Ex_M 配置）'}"
+    )
+    print(f"凭证文件: {credentials_path(config_path, config).resolve()}")
+    print(f"日志文件: {log_path(config_path, config).resolve()}")
+    web = config.get("web", {})
+    print(f"Web 控制台（配置文件中的值，启动时可被命令行参数覆盖）: {web.get('host', '127.0.0.1')}:{web.get('port', 5890)}")
+    return 0
+
+
+def command_note(config_path: pathlib.Path, account_name: str | None, as_json: bool) -> int:
+    config = load_config(config_path)
+    result = query_daily_notes(config, account_name)
+    # 查询期间可能申请了 device_fp，或用 stoken 刷新了 cookie；无论成功与否都落盘。
+    save_config(config_path, config)
+    if as_json:
+        _print_json_utf8(result)
+    else:
+        print(format_daily_notes_text(result))
+    has_roles = any(item.get("roles") for item in result.get("accounts") or [])
+    # 没有配置账号视为空状态；配置了账号却没有任何可展示角色（全部失败或无原神角色）返回 1。
+    return 0 if has_roles or not result.get("accounts") else 1
+
+
+def _print_json_utf8(payload: object) -> None:
+    """`--json` 固定输出 UTF-8，避免 Windows 重定向/管道时被转成 GBK 导致脚本解析失败。"""
+
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is not None:
+        buffer.write((text + "\n").encode("utf-8"))
+        buffer.flush()
+    else:
+        print(text)
+
+
+def command_update(config_path: pathlib.Path, *, check_only: bool = False) -> int:
+    """检查新仓库的 GitHub Release：只打印版本/说明/下载页，不下载也不安装。"""
+
+    from .core import updater
+
+    del config_path  # 兼容旧调用签名；检查更新不需要读取账号配置
+    try:
+        check = updater.check_for_updates()
+    except updater.UpdateError as exc:
+        print(f"[错误] {exc}", file=sys.stderr)
+        return 1
+    print(f"MoMoLauncher 当前版本: v{check['current']}")
+    print(f"最新 Release 版本: v{check['latest']}（{check.get('release_name') or 'MoMoLauncher'}）")
+    if check.get("published_at"):
+        print(f"发布时间: {check['published_at']}")
+    if not check["has_update"]:
+        print("当前已是最新版本。")
+        print(f"Release 页面: {check['release_url']}")
+        return 0
+    print(f"发现新版本 v{check['latest']}")
+    notes = str(check.get("notes") or "").strip()
+    if notes:
+        print("更新说明:")
+        for line in notes.splitlines():
+            print(f"  {line}")
+    print(f"Release 页面: {check['release_url']}")
+    print(f"下载地址: {check['download_url']}")
+    if check_only:
+        print("仅检查更新，未下载任何文件。")
+    else:
+        print("MoMoLauncher 不再自动安装更新，请前往 GitHub Release 下载新版本。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

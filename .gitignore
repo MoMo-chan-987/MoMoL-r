@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.venv/
+.idea/
+venv/
+config.yaml
+qrcode.png
+*.log
+data/
+logs/
+
+# MoMoLauncher desktop / build artifacts
+ex_m/
+build/
+dist/
+installer/output/
+release/
+desktop-state.json
+.pytest_cache/
+*.egg-info/

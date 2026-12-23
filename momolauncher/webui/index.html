@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MoMoLauncher</title>
+    <link rel="icon" href="/assets/momo-logo.png" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <svg aria-hidden="true" class="icon-sprite">
+      <symbol id="arrow-down" viewBox="0 0 10 6">
+        <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path d="M8 5v14l11-7z"></path>
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path
+          d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"
+        ></path>
+        <path d="M17 21v-8H7v8M7 3v5h8"></path>
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M21 12a9 9 0 0 1-15.4 6.4L3 16"></path>
+        <path d="M3 21v-5h5M3 12A9 9 0 0 1 18.4 5.6L21 8"></path>
+        <path d="M21 3v5h-5"></path>
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14"></path>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"></path>
+      </symbol>
+      <symbol id="i-qr" viewBox="0 0 24 24">
+        <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z"></path>
+        <path d="M14 14h2v2h-2zM18 14h2v4h-2zM14 18h4v2h-4z"></path>
+      </symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24">
+        <path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z"></path>
+        <path d="M11 18h2"></path>
+      </symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24">
+        <path
+          d="M17.5 19H8a5 5 0 1 1 1.1-9.9A6.5 6.5 0 0 1 21 12.8 3.6 3.6 0 0 1 17.5 19Z"
+        ></path>
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <path d="M12 20h9"></path>
+        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18M6 6l12 12"></path>
+      </symbol>
+      <symbol id="i-user" viewBox="0 0 24 24">
+        <circle cx="12" cy="8" r="4"></circle>
+        <path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"></path>
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 3v12"></path>
+        <path d="m7 10 5 5 5-5"></path>
+        <path d="M5 20h14"></path>
+      </symbol>
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"></path>
+      </symbol>
+      <symbol id="i-note" viewBox="0 0 24 24">
+        <path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"></path>
+        <path d="M14 3v4h4"></path>
+        <path d="M9 12h6M9 16h4"></path>
+      </symbol>
+      <symbol id="i-resin" viewBox="0 0 24 24">
+        <path d="M12 3.2c3.1 3.6 6 7 6 10.4a6 6 0 0 1-12 0c0-3.4 2.9-6.8 6-10.4Z"></path>
+        <path d="M9.2 14.2a2.9 2.9 0 0 0 2.6 2.4"></path>
+      </symbol>
+      <symbol id="i-teapot" viewBox="0 0 24 24">
+        <path d="M5 11.5h13v4.2a4.3 4.3 0 0 1-4.3 4.3H9.3A4.3 4.3 0 0 1 5 15.7v-4.2Z"></path>
+        <path d="M7.5 11.5a4 4 0 0 1 8 0"></path>
+        <path d="M11.5 7.5V5.2"></path>
+        <path d="M18 12.4c2.4 0 3.6 1 3.6 2.5 0 1.4-1.1 2.5-3 2.8"></path>
+        <path d="M5 13.3H3.7a1.8 1.8 0 0 0-1.8 1.8v.2a1.8 1.8 0 0 0 1.8 1.8H5"></path>
+        <path d="M8 20h7"></path>
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5"></circle>
+        <path d="M12 7.5V12l3 1.8"></path>
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4.2 3.2 19.2a1 1 0 0 0 .87 1.5h15.86a1 1 0 0 0 .87-1.5L12 4.2Z"></path>
+        <path d="M12 9.5v4.3M12 17.1h.01"></path>
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="m5 12.5 4.5 4.5L19 7.5"></path>
+      </symbol>
+      <symbol id="i-compass" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5"></circle>
+        <path d="m15.6 8.4-2.2 5-5 2.2 2.2-5 5-2.2Z"></path>
+      </symbol>
+      <symbol id="i-clipboard" viewBox="0 0 24 24">
+        <rect x="5" y="5" width="14" height="16" rx="2"></rect>
+        <path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 10h6M9 14h6M9 18h3"></path>
+      </symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24">
+        <path d="M12 3 4.5 6v5.8c0 4.4 3.1 7.5 7.5 9.2 4.4-1.7 7.5-4.8 7.5-9.2V6L12 3Z"></path>
+        <path d="m9 11.8 2.1 2.1 4-4.2"></path>
+      </symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24">
+        <path d="M12 21s6.8-5.3 6.8-11A6.8 6.8 0 1 0 5.2 10c0 5.7 6.8 11 6.8 11Z"></path>
+        <circle cx="12" cy="10" r="2.4"></circle>
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="8.5"></circle>
+        <path d="M12 11v5M12 7.8h.01"></path>
+      </symbol>
+    </svg>
+
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">
+            <img src="/assets/momo-logo.png" alt="MoMoLauncher" />
+          </span>
+          <div class="brand-copy">
+            <h1>MoMoLauncher <span class="brand-sub">原神签到与便笺</span></h1>
+            <a class="repo-link" href="https://github.com/MoMo-chan-987/MoMoL-r" target="_blank" rel="noopener noreferrer" title="在 GitHub 打开 MoMoLauncher 项目">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 .297a12 12 0 0 0-3.795 23.388c.6.111.82-.26.82-.577v-2.23c-3.338.726-4.042-1.61-4.042-1.61-.546-1.385-1.332-1.754-1.332-1.754-1.09-.744.084-.729.084-.729 1.205.085 1.839 1.237 1.839 1.237 1.07 1.835 2.809 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.3-5.467-1.332-5.467-5.93 0-1.31.468-2.381 1.235-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.323 3.3 1.23a11.5 11.5 0 0 1 6.008 0c2.29-1.553 3.296-1.23 3.296-1.23.654 1.652.243 2.873.12 3.176.77.84 1.233 1.911 1.233 3.222 0 4.61-2.807 5.625-5.48 5.921.431.372.814 1.103.814 2.222v3.48c0 .32.216.694.825.576A12 12 0 0 0 12 .297Z"/>
+              </svg>
+              <span>github.com/MoMo-chan-987/MoMoL-r</span>
+            </a>
+          </div>
+        </div>
+        <div class="view-switch" role="tablist" aria-label="界面切换" data-active-view="dashboard">
+          <button
+            class="ghost is-active"
+            id="viewTabDashboard"
+            data-view="dashboard"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="viewPanelDashboard"
+            title="签到控制台"
+          >
+            签到
+          </button>
+          <button
+            class="ghost"
+            id="viewTabShop"
+            data-view="shop"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="viewPanelShop"
+            title="店铺商品兑换"
+          >
+            兑换
+          </button>
+          <button
+            class="ghost"
+            id="viewTabNote"
+            data-view="note"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="viewPanelNote"
+            title="原神实时便笺 · 原粹树脂与洞天宝钱"
+          >
+            便笺
+          </button>
+        </div>
+        <div class="actions" data-view-actions="dashboard">
+          <button
+            class="accent update-badge-btn is-hidden"
+            id="updateBadgeBtn"
+            type="button"
+            title="发现新版本，点击查看更新"
+          >
+            <svg><use href="#i-download"></use></svg>
+            <span id="updateBadgeText">有新版本</span>
+          </button>
+          <button class="ghost" id="refreshBtn" type="button" title="刷新">
+            <svg><use href="#i-refresh"></use></svg>
+            <span>刷新</span>
+          </button>
+          <button class="primary" id="runBtn" type="button" title="立即执行">
+            <svg><use href="#i-play"></use></svg>
+            <span>立即执行</span>
+          </button>
+          <button
+            class="primary launch-game-btn"
+            id="launchGameBtn"
+            type="button"
+            title="正在读取桌面环境…"
+            disabled
+          >
+            <svg><use href="#i-play"></use></svg>
+            <span id="launchGameLabel">启动原神</span>
+          </button>
+        </div>
+        <div class="actions is-hidden" data-view-actions="note">
+          <button
+            class="primary"
+            id="noteRefreshBtn"
+            type="button"
+            title="重新查询实时便笺"
+            aria-controls="noteContent"
+          >
+            <svg><use href="#i-refresh"></use></svg>
+            <span id="noteRefreshLabel">刷新便笺</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="update-banner is-hidden" id="updateBanner" role="status" aria-live="polite">
+        <div class="update-banner-main">
+          <span class="update-banner-icon" aria-hidden="true">
+            <svg><use href="#i-download"></use></svg>
+          </span>
+          <div class="update-banner-copy">
+            <div class="update-banner-title">
+              <strong id="updateBannerTitle">发现新版本</strong>
+            </div>
+            <p class="update-banner-desc" id="updateBannerDesc"></p>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button class="primary" type="button" data-update-action="download">前往下载</button>
+          <button class="ghost icon-only" type="button" data-update-action="dismiss-banner" title="本次暂不提醒">
+            <svg><use href="#i-x"></use></svg>
+          </button>
+        </div>
+      </div>
+
+      <section
+        class="view-panel"
+        id="viewPanelDashboard"
+        data-view-panel="dashboard"
+        role="tabpanel"
+        aria-labelledby="viewTabDashboard"
+      >
+        <section class="status-grid" aria-label="运行状态">
+          <div class="metric">
+            <span>账号</span>
+            <strong id="accountMetric">-</strong>
+          </div>
+          <div class="metric">
+            <span>自动调度</span>
+            <strong id="scheduleMetric">-</strong>
+          </div>
+          <div class="metric">
+            <span>下次执行</span>
+            <strong id="nextRun">-</strong>
+          </div>
+          <div class="metric">
+            <span>最近结果</span>
+            <strong id="lastResult">-</strong>
+          </div>
+        </section>
+
+        <section class="app-layout">
+          <div class="config-column">
+            <details class="panel" data-panel="accounts" open>
+              <summary>
+                <span>
+                  <strong>账号</strong>
+                  <small>添加后登录</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div id="accounts"></div>
+            </details>
+
+            <details class="panel note-preview-panel" data-panel="note-preview" open>
+              <summary>
+                <span>
+                  <strong>便笺预览</strong>
+                  <small>原粹树脂与洞天财瓮</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div
+                class="note-preview"
+                id="notePreview"
+                role="region"
+                aria-label="便笺预览"
+                aria-busy="false"
+              ></div>
+            </details>
+
+            <details class="panel" data-panel="tasks" open>
+              <summary>
+                <span>
+                  <strong>任务配置</strong>
+                  <small>游戏社区、云游戏与米游币任务</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div class="choice-buttons task-buttons" id="taskButtons"></div>
+            </details>
+
+            <details class="panel" data-panel="schedule">
+              <summary>
+                <span>
+                  <strong>每日调度</strong>
+                  <small>自动运行</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <label class="check-row">
+                <input id="scheduleEnable" type="checkbox" data-autosave />
+                <span>启用每日自动执行</span>
+              </label>
+              <div class="form-grid two">
+                <label>
+                  <span>执行时间</span>
+                  <input id="scheduleTime" type="time" data-autosave />
+                </label>
+                <label>
+                  <span>随机波动分钟</span>
+                  <input
+                    id="scheduleJitter"
+                    type="number"
+                    min="0"
+                    max="720"
+                    step="1"
+                    data-autosave
+                  />
+                </label>
+              </div>
+              <label class="check-row">
+                <input id="runOnStart" type="checkbox" data-autosave />
+                <span>
+                  程序启动时立即执行一次
+                  <small>仅在程序启动时生效，与每日自动执行无关</small>
+                </span>
+              </label>
+            </details>
+
+            <details class="panel desktop-panel" data-panel="desktop" open>
+              <summary>
+                <span>
+                  <strong>桌面设置</strong>
+                  <small>关闭行为、开机自启与原神路径</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div id="desktopSettings" class="desktop-settings" aria-busy="true">
+                <div class="desktop-facts" id="desktopFacts" aria-live="polite"></div>
+                <div class="form-grid compact desktop-form">
+                  <label>
+                    <span>关闭窗口时</span>
+                    <div class="select-wrapper">
+                      <select id="desktopCloseBehavior" aria-label="关闭窗口时的行为" disabled>
+                        <option value="minimize_to_taskbar">最小化到任务栏（默认）</option>
+                        <option value="minimize_to_tray">最小化到系统托盘</option>
+                        <option value="exit">直接退出程序</option>
+                      </select>
+                      <svg class="select-arrow" width="12" height="8" aria-hidden="true">
+                        <use href="#arrow-down" />
+                      </svg>
+                    </div>
+                  </label>
+                  <label class="check-row desktop-autostart">
+                    <input id="desktopAutostart" type="checkbox" disabled />
+                    <span>
+                      开机自启动
+                      <small id="desktopAutostartHint">安装版可用</small>
+                    </span>
+                  </label>
+                  <label>
+                    <span>原神游戏路径</span>
+                    <input
+                      id="desktopGamePath"
+                      type="text"
+                      spellcheck="false"
+                      autocomplete="off"
+                      placeholder="例如：D:\Genshin Impact\YuanShen.exe"
+                      disabled
+                    />
+                    <small class="desktop-hint">
+                      保存后会写入 Ex_M 的 <code>gamepath</code>，其余启动参数保持不变；路径必须指向存在的
+                      YuanShen.exe。
+                    </small>
+                  </label>
+                </div>
+                <p class="desktop-exm-note" id="desktopExmState">正在读取 Ex_M 状态…</p>
+                <p class="desktop-status is-hidden" id="desktopStatus" role="status" aria-live="polite"></p>
+                <div class="desktop-actions">
+                  <button class="ghost" id="desktopRetryBtn" type="button" title="重新读取桌面设置">
+                    <svg><use href="#i-refresh"></use></svg>
+                    <span>重新读取</span>
+                  </button>
+                  <button class="primary" id="desktopSaveBtn" type="button" title="保存桌面设置" disabled>
+                    <svg><use href="#i-save"></use></svg>
+                    <span id="desktopSaveLabel">保存桌面设置</span>
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <details class="panel" data-panel="device">
+              <summary>
+                <span>
+                  <strong>设备信息</strong>
+                  <small>device_id / device_fp 与真机导入</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div id="devicePanel" class="device-panel"></div>
+            </details>
+
+            <details class="panel" data-panel="update">
+              <summary>
+                <span>
+                  <strong>版本更新</strong>
+                  <small id="updateSummaryNote">检测 GitHub Release 新版本并提示下载</small>
+                </span>
+                <span class="disclosure" aria-hidden="true"></span>
+              </summary>
+              <div id="updatePanel" class="update-panel"></div>
+            </details>
+          </div>
+
+          <aside class="side-column">
+            <article class="panel log-panel">
+              <div class="panel-head">
+                <div>
+                  <h2>日志</h2>
+                  <p>最近记录</p>
+                </div>
+              </div>
+              <pre id="logs" class="logs"></pre>
+            </article>
+          </aside>
+        </section>
+      </section>
+
+      <section
+        class="view-panel shop-view is-hidden"
+        id="viewPanelShop"
+        data-view-panel="shop"
+        role="tabpanel"
+        aria-labelledby="viewTabShop"
+      >
+        <section class="status-grid shop-status" aria-label="商品兑换状态">
+          <div class="metric">
+            <span>自动兑换</span>
+            <strong id="shopScheduleMetric">-</strong>
+          </div>
+          <div class="metric">
+            <span>下次兑换</span>
+            <small id="shopNextTime"></small>
+            <strong id="shopNextRun">-</strong>
+          </div>
+          <div class="metric">
+            <span>商品数量</span>
+            <strong id="shopGoodsMetric">刷新后显示</strong>
+          </div>
+          <div class="metric">
+            <span>计划数量</span>
+            <strong id="shopPlansMetric">-</strong>
+          </div>
+        </section>
+
+        <section class="shop-layout">
+          <div class="shop-main">
+            <article class="panel">
+              <div class="panel-head shop-head">
+                <div>
+                  <h2>店铺商品</h2>
+                  <p>商品图片、兑换时间、库存、价格与限购信息</p>
+                </div>
+                <div class="shop-tools">
+                  <div class="select-wrapper shop-filter-game">
+                    <select id="shopGameFilter" aria-label="商品分区"></select>
+                    <svg class="select-arrow" width="12" height="8" aria-hidden="true">
+                      <use href="#arrow-down"/>
+                    </svg>
+                  </div>
+                  <!-- 新增状态筛选 -->
+                  <div class="select-wrapper shop-filter-status">
+                    <select id="shopStatusFilter" aria-label="商品状态">
+                      <option value="">全部</option>
+                      <option value="sold_out">已售罄</option>
+                      <option value="available">可兑换</option>
+                    </select>
+                    <svg class="select-arrow" width="12" height="8" aria-hidden="true">
+                      <use href="#arrow-down"/>
+                    </svg>
+                  </div>
+                  <button class="ghost" id="shopRefreshBtn" type="button" title="刷新商品">
+                    <svg><use href="#i-refresh"></use></svg>
+                    <span>刷新商品</span>
+                  </button>
+                </div>
+              </div>
+              <div id="shopGoods" class="shop-goods"></div>
+            </article>
+          </div>
+
+          <aside class="shop-side">
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>自动兑换</h2>
+                  <p>到点后使用选定账号发送兑换请求</p>
+                </div>
+              </div>
+              <div class="form-grid compact">
+                <label class="check-row">
+                  <input id="shopEnable" type="checkbox" data-autosave />
+                  <span>启用自动兑换</span>
+                </label>
+              </div>
+              <div class="form-grid two compact">
+                <label>
+                  <span title="0 表示到点只请求一次">到点后重试秒数</span>
+                  <input
+                    id="shopRetrySeconds"
+                    type="number"
+                    min="0"
+                    max="30"
+                    step="0.5"
+                    data-autosave
+                  />
+                </label>
+                <label>
+                  <span>失败重试间隔</span>
+                  <input
+                    id="shopRetryInterval"
+                    type="number"
+                    min="0.05"
+                    max="5"
+                    step="0.05"
+                    data-autosave
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>兑换计划</h2>
+                  <p>时间为北京时间 · 修改后自动保存</p>
+                </div>
+              </div>
+              <div class="shop-plan-tools">
+                <label class="check-row shop-plan-check">
+                  <input id="shopPlanSelectAll" type="checkbox" aria-label="全选筛选结果" />
+                  <span id="shopSelectedCount">全选</span>
+                </label>
+                <div class="select-wrapper">
+                  <select id="shopPlanFilter" aria-label="计划状态">
+                    <option value="">全部计划</option>
+                    <option value="pending">待执行</option>
+                    <option value="running">进行中</option>
+                    <option value="done">已成功</option>
+                    <option value="attention">需处理</option>
+                    <option value="paused">已暂停</option>
+                  </select>
+                  <svg class="select-arrow" width="12" height="8" aria-hidden="true">
+                    <use href="#arrow-down"/>
+                  </svg>
+                </div>
+                <button class="ghost" id="shopCleanupBtn" type="button" title="删除已成功或已错过时间的计划" disabled>清理</button>
+              </div>
+              <div class="shop-batch-bar is-hidden" id="shopBatchBar">
+                <button class="ghost" type="button" data-shop-batch="enable">启用</button>
+                <button class="ghost" type="button" data-shop-batch="pause">暂停</button>
+                <button class="ghost" type="button" data-shop-batch="account">换账号</button>
+                <button class="ghost" type="button" data-shop-batch="time">改时间</button>
+                <button class="ghost" type="button" data-shop-batch="run">立即执行</button>
+                <button class="ghost" type="button" data-shop-batch="delete">删除</button>
+              </div>
+              <p class="shop-inline-note" id="shopSaveState" role="status"></p>
+              <div id="shopPlans" class="shop-plans"></div>
+            </article>
+          </aside>
+        </section>
+      </section>
+
+      <section
+        class="view-panel note-view is-hidden"
+        id="viewPanelNote"
+        data-view-panel="note"
+        role="tabpanel"
+        aria-labelledby="viewTabNote"
+      >
+        <div class="note-layout">
+          <section class="note-overview" aria-labelledby="noteOverviewTitle">
+            <div class="note-overview-copy">
+              <span class="note-overview-mark" aria-hidden="true">
+                <svg><use href="#i-note"></use></svg>
+              </span>
+              <div class="note-overview-text">
+                <p class="note-eyebrow">原神 · 实时便笺</p>
+                <h2 id="noteOverviewTitle">提瓦特今日便笺</h2>
+                <p class="note-overview-desc">
+                  原粹树脂与洞天宝钱恢复到哪了？按账号和角色整理，回满倒计时每秒更新。
+                </p>
+              </div>
+            </div>
+            <dl class="note-summary" aria-label="便笺概览数据">
+              <div class="note-summary-item">
+                <dt>原神角色</dt>
+                <dd>
+                  <strong id="noteSummaryRoles">-</strong>
+                  <small id="noteSummaryRolesHint">等待查询</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>下次回满</dt>
+                <dd>
+                  <strong id="noteSummaryNext">-</strong>
+                  <small id="noteSummaryNextHint">等待查询</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>最近查询</dt>
+                <dd>
+                  <strong id="noteSummaryQueried">-</strong>
+                  <small id="noteSummaryQueriedHint">本地时间</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>待处理提示</dt>
+                <dd>
+                  <strong id="noteSummaryIssues">-</strong>
+                  <small id="noteSummaryIssuesHint">等待查询</small>
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <div class="note-content" id="noteContent" aria-busy="false"></div>
+
+          <p class="note-footnote">
+            <svg aria-hidden="true"><use href="#i-info"></use></svg>
+            <span>
+              数据来自米游社实时便笺接口，仅作只读查询，不会执行任何游戏内操作。数值为查询时的快照，
+              回满倒计时每秒按查询结果推算；需要最新数值时请点击「刷新便笺」。
+            </span>
+          </p>
+          <p
+            class="note-sr-only"
+            id="noteAnnouncer"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          ></p>
+        </div>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script src="/shop.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
