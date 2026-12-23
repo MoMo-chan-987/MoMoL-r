@@ -720,6 +720,17 @@ class TaskVerificationUiTests(unittest.TestCase):
         ):
             self.assertIn(needle, self.js, f"既有 Geetest 路径被破坏: {needle}")
 
+    def test_recent_result_recognizes_new_bbs_1034_log_wording(self):
+        result = _block(self.js, "function latestResultText(scheduler, login, logs) {", "function loginStatusText(status) {")
+        self.assertIn("触发验证码|触发人机验证", result)
+        self.assertIn('latest.includes("触发验证码") || latest.includes("触发人机验证")', result)
+        self.assertIn('return "需要验证"', result)
+        # 新文案（大别野 社区签到 触发人机验证，未完成或已取消，已跳过）应归为“需要验证”，而不是误判成普通失败/完成
+        self.assertLess(
+            result.index('if (latest.includes("触发验证码") || latest.includes("触发人机验证"))'),
+            result.index('if (latest.includes("失败")) return "任务失败";'),
+        )
+
 
 class PreviewRegressionStaticTests(unittest.TestCase):
     """便笺预览结构保持不变，并与新桌面/更新脚本共存。"""

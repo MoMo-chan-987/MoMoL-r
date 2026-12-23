@@ -277,7 +277,9 @@ def _plain_atom_text(value: Any) -> str:
 def _parse_atom_release(xml_text: str) -> dict[str, Any]:
     """解析公开的 releases.atom，返回兼容 ``parse_release`` 的 payload。
 
-    Atom 不提供 Release assets；``download_url`` 会回落到 Release 页面（html_url）。
+    Atom 不提供 Release assets。由于本项目每个 Release 的资产名固定，这里按版本号补出
+    同一 Release 的安装包与 ``SHA256SUMS.txt`` 地址（``github.com/.../releases/download/v<latest>/…``），
+    使 GitHub API 被限流时安装版仍能一键更新；若资产实际缺失，下载会失败并退回手动下载。
     """
 
     try:
@@ -297,13 +299,22 @@ def _parse_atom_release(xml_text: str) -> dict[str, Any]:
         version = _extract_version(tag, title)
         if not version:
             continue
+        tag_name = tag or f"v{version}"
+        asset_base = f"https://github.com/{GITHUB_REPO}/releases/download/v{version}/"
+        assets = [
+            {
+                "name": f"MoMoLauncher-Setup-{version}.exe",
+                "browser_download_url": asset_base + f"MoMoLauncher-Setup-{version}.exe",
+            },
+            {"name": "SHA256SUMS.txt", "browser_download_url": asset_base + "SHA256SUMS.txt"},
+        ]
         return {
-            "tag_name": tag or f"v{version}",
+            "tag_name": tag_name,
             "name": html.unescape(title).strip(),
             "html_url": href or f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
             "body": _plain_atom_text(content),
             "published_at": updated,
-            "assets": [],
+            "assets": assets,
             "draft": False,
             "prerelease": False,
         }

@@ -314,14 +314,18 @@ class FetchLatestReleaseTests(unittest.TestCase):
         self.assertEqual(payload["tag_name"], "v12242")
         self.assertEqual(payload["html_url"], HTML_URL)
         self.assertIn("修复若干问题", payload["body"])
-        self.assertEqual(payload["assets"], [])
+        self.assertEqual(
+            [a["name"] for a in payload["assets"]],
+            ["MoMoLauncher-Setup-12242.exe", "SHA256SUMS.txt"],
+        )
         self.assertEqual(fake.call_count, 2)
         self.assertEqual(fake.call_args_list[1].args[0], updater.RELEASES_ATOM_URL)
         self.assertEqual(fake.call_args_list[1].kwargs["headers"]["Accept"], "application/atom+xml")
         check = updater.parse_release(payload, current_version="12241")
         self.assertTrue(check["has_update"])
         self.assertEqual(check["latest"], "12242")
-        self.assertEqual(check["download_url"], HTML_URL)
+        self.assertEqual(check["download_url"], SETUP_URL)
+        self.assertEqual(check["checksum_url"], CHECKSUM_URL)
 
     def test_rate_limit_and_generic_http_errors(self):
         self._patch_get(return_value=http_response(

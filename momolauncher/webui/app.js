@@ -1983,7 +1983,7 @@ function latestResultText(scheduler, login, logs) {
   if (scheduler.running) return "正在签到";
   if (scheduler.last_error) return "任务失败";
   const latest = [...logs].reverse().find((line) => {
-    return /任务汇总|签到汇总|签到成功|社区任务结束|获得|任务执行完成|登录成功|失败|触发验证码/.test(
+    return /任务汇总|签到汇总|签到成功|社区任务结束|获得|任务执行完成|登录成功|失败|触发验证码|触发人机验证/.test(
       line,
     );
   });
@@ -2013,7 +2013,7 @@ function latestResultText(scheduler, login, logs) {
     if (latest.includes("签到成功")) return "签到成功";
     if (latest.includes("任务执行完成")) return "任务完成";
     if (latest.includes("登录成功")) return "登录成功";
-    if (latest.includes("触发验证码")) return "需要验证";
+    if (latest.includes("触发验证码") || latest.includes("触发人机验证")) return "需要验证";
     if (latest.includes("失败")) return "任务失败";
     if (latest.includes("获得")) return "奖励已获取";
   }

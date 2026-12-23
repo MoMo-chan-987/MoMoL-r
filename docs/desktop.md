@@ -248,7 +248,7 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 ## 6. 更新机制（Release 检查 + 安装版一键更新）
 
-- 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`（此时没有资产列表与 `checksum_url`，只能手动下载）。
+- 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`；Atom 不提供资产列表，但按本项目固定的 `v<版本>`/`MoMoLauncher-Setup-<版本>.exe`/`SHA256SUMS.txt` 命名约定补出同一 Release 的下载与校验地址，因此限流时仍可一键更新（实际资产缺失时下载失败并转手动下载）。
 - 版本取 `momolauncher.__version__`（当前 `12241`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12241`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
 - `GET /api/update/status` 返回 `local`、`status`、`message`、`last_error`、`next_check_at`、`config`、`check`（含 `has_update/current/latest/release_name/published_at/html_url/release_url/download_url/checksum_url/notes/published`）、`install_supported` 与 `install`（`status/latest/progress/downloaded/total/message/error`，字节单位）。`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 仍是只读的手动下载指引。
 - **安装版一键更新**（`install_supported=true` 当且仅当冻结版且 exe 目录有 `unins000.exe`；源码/非安装版为 false）：前端仅在 `has_update && install_supported && download_url` 为 `.exe 且 checksum_url 非空时显示「一键更新到 v…」，并保留「前往下载」。
@@ -257,7 +257,7 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
   3. 校验通过后，在系统临时目录生成 `run_update.ps1`（含安装包、日志、当前安装目录与 exe 路径的固定值），用 `System.Diagnostics.ProcessStartInfo` + `UseShellExecute=false` 在安装包退出后直接启动 Inno 安装器（避免未签名安装包的「打开文件 - 安全警告」弹窗卡住），参数为 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="<当前 exe 目录>" /LOG="<临时日志>"`，等待最长 5 分钟。
   4. 辅助脚本等待 2 秒让主程序退出；安装完成后启动 `<当前 exe 目录>\MoMoLauncher.exe` 并清理临时目录；失败时写 `install.log`、弹窗提示手动下载，并尽量启动旧版。桌面壳通过 `WebApp.quit_callback = DesktopApp._quit_for_update` 正常销毁窗口并退出（不走“关闭=最小化”）；浏览器模式（安装版 exe `serve`）无桌面回调时以 `os._exit(0)` 结束服务进程。
   5. 一键更新**只下载安装包与校验文件，不发送账号数据**；安装器不包含 `config.yaml`/`data/`/`logs/`，覆盖安装保留本机数据；更新包未做代码签名验证（仅 SHA-256 完整性校验），只从固定 GitHub 仓库读取地址。
-- 发现新版本时：安装版可点「一键更新」，也可手动打开 Release 下载覆盖安装；源码/非安装版/Atom 回退/缺少 `SHA256SUMS.txt` 时只能手动下载。**`12240 → 12241` 是首次带一键更新的版本，12240 不含此功能，必须手动安装一次 12241；从 12241 起后续版本可一键更新。**
+- 发现新版本时：安装版可点「一键更新」，也可手动打开 Release 下载覆盖安装；源码/非安装版/Release 缺少 `SHA256SUMS.txt` 或资产命名不符时只能手动下载。**`12240 → 12241` 是首次带一键更新的版本，12240 不含此功能，必须手动安装一次 12241；从 12241 起后续版本可一键更新。**
 - 启动时若 `update.check_on_start=true` 会做一次静默检查，之后按 `check_interval_hours`（默认 6）后台检查；自动检查只读发布信息，不下载、不安装、不重启，也不会在未点击按钮时启动安装器。`update` 配置只保留 `check_on_start` 与 `check_interval_hours`。
 - 命令行：`MoMoLauncher.exe update`（或源码 `uv run python main.py update`）打印当前版本、最新版本与 Release/下载地址；`update --check` 只检查。没有 `--mirror`/`--ghcr-mirror`/`--force` 等旧选项。
 - 检查失败（断网、代理、GitHub 403/429 限流、仓库尚无 Release、接口返回异常）会在界面/CLI 显示中文错误；可稍后重试，或直接打开 `https://github.com/MoMo-chan-987/MoMoL-r/releases` 手动查看。历史 Release 会保留（`v12240`、`v12241`…），不会被后续版本覆盖或删除。
@@ -338,7 +338,7 @@ uv run python packaging/build_windows.py --skip-exe
 - 托盘依赖 Windows 通知区域；图标可能被折叠到溢出面板。托盘创建失败时只记录日志；`--autostart` 下会退化显示主窗口。
 - `gamepath` 以 Ex_M 读取的值为准；路径必须是本机存在的 `.exe`。修改只在保存时写入 Ex_M `config`；不校验该 exe 是否真是【数据删除】、不保证与 Ex_M 版本兼容。
 - Ex_M 是第三方程序：源码仓库不含、行为/更新/兼容性不由本项目保证；缺失或被删除时启动按钮禁用。
-- 更新检查依赖 GitHub API 可达与仓库已有公开 Release；不检查 prerelease/draft。一键更新仅在安装版且 Release 同时提供安装包与 `SHA256SUMS.txt` 时可用；GitHub API 限流回退 Atom 时没有 `checksum_url`，只能手动下载。自动检查本身不下载/不安装，需用户点击「一键更新」。
+- 更新检查依赖 GitHub 可达与仓库已有公开 Release；不检查 prerelease/draft。一键更新仅在安装版且 Release 同时提供安装包与 `SHA256SUMS.txt` 时可用；GitHub API 限流回退 Atom 时按固定命名约定补出资产地址，仍可尝试一键更新（若资产缺失/命名不符则失败并转手动下载）。自动检查本身不下载/不安装，需用户点击「一键更新」。
 - 一键更新做整包覆盖、不做增量更新、代码签名验证或自动回滚（仅校验 SHA-256 完整性）；首次 `12240 → 12241` 需手动安装；如一键更新失败，辅助脚本会提示手动下载并尽量重启旧版，覆盖安装前仍建议备份 `config.yaml`/`data/`。
 - 【数据删除】社区任务人工 Geetest 依赖 `static.geetest.com` 脚本可达；取消/180 秒超时/验证失败会把该项记为失败并继续其余任务；每次 1034 只人工重试一次，不自动打码、不循环。游戏内签到/游戏社区签到的 1034 仍按失败跳过处理。
 - 首次启动/卸载的行为与数据位置见 §3.6、§7.3。`desktop-state.json` 只保存窗口几何，可删除以重置窗口位置；`config.yaml`/`data/` 保存账号与设置，不要随意删除。
