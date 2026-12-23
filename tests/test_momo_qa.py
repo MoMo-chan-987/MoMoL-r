@@ -24,7 +24,12 @@ import unittest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-OLD_PROJECT = ROOT.parent / "MiyoQian"
+_OLD_PROJECT_CANDIDATES = (
+    ROOT.parent / "MiyoQian",
+    ROOT.parent.parent / "MiyoQian",
+    pathlib.Path(r"D:\Softwares\MiyoQian"),
+)
+OLD_PROJECT = next((path for path in _OLD_PROJECT_CANDIDATES if path.is_dir()), _OLD_PROJECT_CANDIDATES[0])
 OLD_HEAD = "6f9205bc93ccfd5bebd220ccb5fb081f59bfdf66"
 MASKED_REPO = "MoMo-chan-987/MoMoL-r"
 UNMASKED_REPO = "MoMo-chan-987/MoMoLauncher"
