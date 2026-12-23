@@ -98,8 +98,9 @@ class GitHubFacingPrivacyTests(unittest.TestCase):
 class PruningUiTests(unittest.TestCase):
     def test_ui_has_no_removed_feature_controls_or_old_update_mode(self):
         files = [ROOT / "momolauncher" / "webui" / "app.js", ROOT / "momolauncher" / "webui" / "index.html"]
+        # 12242 起「一键更新」指安装版的下载+SHA256+静默安装，不再是被裁掉的 git/GHCR/apply 旧自更新。
         banned = re.compile(
-            r"ghcr|github_mirror|ghcr_mirror|docker|一键更新|/api/update/apply|"
+            r"ghcr|github_mirror|ghcr_mirror|docker|/api/update/apply|"
             r"/api/push|/api/qqbot|onebot|hoyolab|overseas|starrail|honkai|"
             r"推送设置|QQ 绑定|国际服|星铁|崩坏3|未定事件簿|崩坏学园2"
         )
@@ -109,7 +110,8 @@ class PruningUiTests(unittest.TestCase):
             self.assertIsNone(m, f"{path.name} 残留被删功能/旧更新模式: {m.group(0) if m else ''}")
         app_js = files[0].read_text(encoding="utf-8")
         # 保留功能：新仓库、启动按钮、桌面设置、Release 更新入口仍在源码中。
-        for needed in ("launchGameBtn", "desktopSettings", "/api/desktop/launch-game", "/api/update/check", "GITHUB_RELEASE_URL"):
+        for needed in ("launchGameBtn", "desktopSettings", "/api/desktop/launch-game", "/api/update/check", "GITHUB_RELEASE_URL",
+                       "updateBannerInstallBtn", "/api/update/install"):
             self.assertIn(needed, app_js + files[1].read_text(encoding="utf-8"))
 
 
@@ -169,7 +171,7 @@ class LegacyConfigMigrationTests(unittest.TestCase):
 class ReleaseArtifactTests(unittest.TestCase):
     def test_installer_sha256_matches_sha256sums(self):
         sums = ROOT / "release" / "SHA256SUMS.txt"
-        installer = ROOT / "release" / "MoMoLauncher-Setup-12240.exe"
+        installer = ROOT / "release" / "MoMoLauncher-Setup-12241.exe"
         if not (sums.is_file() and installer.is_file()):
             self.skipTest("release 产物不存在（构建前）")
         expected = None

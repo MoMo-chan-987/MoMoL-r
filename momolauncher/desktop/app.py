@@ -252,6 +252,8 @@ class DesktopApp:
             port = int(probe.getsockname()[1])
 
         web_app = web_module.WebApp(self.config_path, "127.0.0.1", port)
+        # 安装版一键更新下载/校验完成后，由更新器调用该回调退出应用，给静默安装让出文件锁。
+        web_app.quit_callback = self._quit_for_update
         web_module.Handler.app = web_app
         # 桌面版为本机回环窗口，不要求用户先设置外网访问密码；后端 need_auth 已按 host 处理。
         server, actual_port = web_module.create_server("127.0.0.1", port)
@@ -465,6 +467,24 @@ class DesktopApp:
                 window.destroy()
             except Exception:
                 pass
+
+    def _quit_for_update(self) -> None:
+        """一键更新：保存窗口状态并以退出方式关闭（不能被“关闭=最小化”拦截）。"""
+
+        if self._exiting:
+            return
+        self._exiting = True
+        self._log("收到一键更新指令，保存窗口状态并退出以完成安装", "desktop")
+        try:
+            self._save_geometry()
+        except Exception:
+            pass
+        window = self._window
+        if window is not None:
+            try:
+                window.destroy()
+            except Exception as exc:
+                self._log(f"一键更新退出主窗口失败: {exc}", "desktop")
 
     # ---- 唤醒 -----------------------------------------------------------
     def activate_window(self) -> None:

@@ -1,0 +1,332 @@
+# -*- coding: utf-8 -*-
+"""安装版一键更新：URL 校验、SHA256、下载/校验、状态机、辅助脚本。"""
+
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from momolauncher.service import update_installer as ui
+from momolauncher.service.update_installer import (
+    UpdateInstallBusy,
+    UpdateInstallError,
+    UpdateInstaller,
+    build_update_helper_script,
+    installer_filename_from_url,
+    parse_sha256sums,
+    validate_github_release_url,
+    wait_for_update_installer,
+)
+
+HASH_A = "a" * 64
+GOOD_DL = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/MoMoLauncher-Setup-12242.exe"
+GOOD_SUM = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/SHA256SUMS.txt"
+
+
+def fake_check(**overrides):
+    data = {
+        "has_update": True,
+        "current": "12241",
+        "latest": "12242",
+        "download_url": GOOD_DL,
+        "checksum_url": GOOD_SUM,
+    }
+    data.update(overrides)
+    return data
+
+
+class FakeResponse:
+    def __init__(self, body: bytes, url: str = GOOD_DL, total: int | None = None, chunk: int = 64 * 1024):
+        self._body = body
+        self.url = url
+        self.headers = {"content-length": str(len(body) if total is None else total)}
+        self._chunk = chunk
+        self.status_code = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def raise_for_status(self):
+        return None
+
+    def iter_bytes(self, size=None):
+        step = size or self._chunk
+        for i in range(0, len(self._body), step):
+            yield self._body[i : i + step]
+
+
+class ShaAndUrlTests(unittest.TestCase):
+    def test_parse_sha256sums_and_errors(self):
+        text = f"{HASH_A}  MoMoLauncher-Setup-12242.exe\n{'b' * 64} *SHA256SUMS.txt\n"
+        self.assertEqual(parse_sha256sums(text, "MoMoLauncher-Setup-12242.exe"), HASH_A)
+        for bad, filename in ((text, "MoMoLauncher-Setup-12243.exe"), ("", "x.exe"), ("garbage\n", "x.exe")):
+            with self.assertRaises(UpdateInstallError):
+                parse_sha256sums(bad, filename)
+
+    def test_only_trusted_github_https_urls(self):
+        for url in (GOOD_DL, GOOD_SUM, "https://objects.githubusercontent.com/a.exe", "https://release-assets.githubusercontent.com/b.exe"):
+            self.assertTrue(validate_github_release_url(url))
+        for url in (
+            "http://github.com/a.exe",
+            "https://github.com.evil.example/a.exe",
+            "https://evil.example/github.com/a.exe",
+            "https://user:pass@github.com/a.exe",
+            "https://github.com:8443/a.exe",
+            "file:///C:/a.exe",
+            "https://github.com/a.exe\nhttps://evil.example",
+            "",
+        ):
+            with self.subTest(url=url), self.assertRaises(UpdateInstallError):
+                validate_github_release_url(url)
+
+    def test_installer_filename(self):
+        self.assertEqual(installer_filename_from_url(GOOD_DL), "MoMoLauncher-Setup-12242.exe")
+        for url in (
+            "https://github.com/x/y/releases/download/v1/SHA256SUMS.txt",
+            "https://github.com/x/y/releases/download/v1/..%2Fevil.exe",
+            GOOD_DL + "?x=1",  # 查询参数不影响文件名
+        ):
+            if url == GOOD_DL + "?x=1":
+                self.assertEqual(installer_filename_from_url(url), "MoMoLauncher-Setup-12242.exe")
+                continue
+            with self.subTest(url=url), self.assertRaises(UpdateInstallError):
+                installer_filename_from_url(url)
+
+
+class HelperScriptTests(unittest.TestCase):
+    def test_script_runs_silent_install_to_same_dir_and_restarts(self):
+        script = build_update_helper_script(
+            pathlib.Path(r"C:\Temp\MoMoLauncher-update-x\MoMoLauncher-Setup-12242.exe"),
+            pathlib.Path(r"D:\Softwares\MoMo's Launcher"),
+            pathlib.Path(r"D:\Softwares\MoMo's Launcher\MoMoLauncher.exe"),
+            pathlib.Path(r"C:\Temp\MoMoLauncher-update-x\install.log"),
+        )
+        for needle in (
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/DIR=\"' + $installDir + '\"",
+            "System.Diagnostics.ProcessStartInfo",
+            "UseShellExecute = $false",
+            "CreateNoWindow = $true",
+            "$proc.WaitForExit(300000)",
+            "$proc.ExitCode",
+            "Start-Process -FilePath $exe",
+            "Start-Sleep -Milliseconds 2000",
+            "自动更新失败",
+            "MoMo''s Launcher",
+        ):
+            self.assertIn(needle, script, needle)
+
+
+class UpdateInstallerStartTests(unittest.TestCase):
+    def _installer(self, tmp: pathlib.Path, **kwargs) -> UpdateInstaller:
+        exe = tmp / "MoMoLauncher.exe"
+        exe.write_bytes(b"MZ fake")
+        return UpdateInstaller(
+            exe_path=exe,
+            app_dir=tmp,
+            installed=kwargs.pop("installed", True),
+            log=lambda m: None,
+            work_root=tmp / "update-work",
+            **kwargs,
+        )
+
+    def test_unsupported_source_mode_rejects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = self._installer(pathlib.Path(tmp), installed=False)
+            self.assertFalse(inst.supported)
+            with self.assertRaises(UpdateInstallError) as ctx:
+                inst.start(fake_check())
+            self.assertIn("只有安装版", str(ctx.exception))
+            self.assertEqual(inst.status()["status"], "idle")
+
+    def test_validation_rejects_missing_checksum_no_update_and_untrusted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = self._installer(pathlib.Path(tmp))
+            cases = [
+                (fake_check(checksum_url=""), "SHA256SUMS.txt"),
+                (fake_check(has_update=False), "没有可安装的新版本"),
+                (fake_check(current="12242"), "最新版本"),
+                (fake_check(download_url="https://evil.example/MoMoLauncher-Setup-12242.exe"), "信任域名"),
+                (fake_check(download_url="https://github.com/x/y/Setup.exe"), "文件名"),
+            ]
+            for check, expected in cases:
+                with self.subTest(expected=expected), self.assertRaises(UpdateInstallError) as ctx:
+                    inst.start(check)
+                self.assertIn(expected, str(ctx.exception), str(ctx.exception))
+            self.assertEqual(inst.status()["status"], "idle")
+
+    def test_successful_state_machine_calls_helper_then_quit(self):
+        calls: list[str] = []
+        workdirs: list[pathlib.Path] = []
+
+        class Fake(UpdateInstaller):
+            def _download_and_verify(self, check, workdir):
+                calls.append("download")
+                target = workdir / check["filename"]
+                target.write_bytes(b"MZ" + b"x" * 2048)
+                return target
+
+            def _launch_helper(self, installer, workdir):
+                calls.append("helper")
+                workdirs.append(workdir)
+
+            def _request_quit(self):
+                calls.append("quit")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "MoMoLauncher.exe"
+            exe.write_bytes(b"MZ fake")
+            inst = Fake(exe_path=exe, app_dir=root, installed=True, log=lambda m: None, work_root=root / "update-work")
+            started = inst.start(fake_check())
+            self.assertEqual(started["status"], "downloading")
+            self.assertEqual(started["latest"], "12242")
+            final = wait_for_update_installer(inst)
+            self.assertEqual(final["status"], "restarting")
+            self.assertEqual(final["progress"], 100)
+            self.assertEqual(final["error"], "")
+            self.assertEqual(calls, ["download", "helper", "quit"])
+            for workdir in workdirs:
+                shutil.rmtree(workdir, ignore_errors=True)
+
+    def test_busy_while_running_and_failure_allows_retry(self):
+        import threading
+
+        gate = threading.Event()
+        state = {"fail": True}
+        workdirs: list[pathlib.Path] = []
+
+        class Fake(UpdateInstaller):
+            def _download_and_verify(self, check, workdir):
+                gate.wait(timeout=5)
+                if state["fail"]:
+                    raise UpdateInstallError("更新包 SHA-256 校验失败")
+                target = workdir / check["filename"]
+                target.write_bytes(b"MZ" + b"x" * 2048)
+                return target
+
+            def _launch_helper(self, installer, workdir):
+                workdirs.append(workdir)
+
+            def _request_quit(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "MoMoLauncher.exe"
+            exe.write_bytes(b"MZ fake")
+            inst = Fake(exe_path=exe, app_dir=root, installed=True, log=lambda m: None, work_root=root / "update-work")
+            inst.start(fake_check())
+            with self.assertRaises(UpdateInstallBusy):
+                inst.start(fake_check())
+            gate.set()
+            final = wait_for_update_installer(inst)
+            self.assertEqual(final["status"], "error")
+            self.assertIn("SHA-256", final["error"])
+            state["fail"] = False
+            inst.start(fake_check(current="12241", latest="12242"))
+            final = wait_for_update_installer(inst)
+            self.assertEqual(final["status"], "restarting")
+            for workdir in workdirs:
+                shutil.rmtree(workdir, ignore_errors=True)
+
+    def test_launch_helper_spawns_powershell_with_generated_script(self):
+        captured = {}
+
+        def fake_popen(args, **kwargs):
+            captured["args"] = args
+            captured["kwargs"] = kwargs
+            return object()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "MoMoLauncher.exe"
+            exe.write_bytes(b"MZ fake")
+            inst = UpdateInstaller(exe_path=exe, app_dir=root, installed=True, log=lambda m: None, popen=fake_popen)
+            workdir = root / "work"
+            workdir.mkdir()
+            installer = workdir / "MoMoLauncher-Setup-12242.exe"
+            installer.write_bytes(b"MZ")
+            inst._launch_helper(installer, workdir)
+            self.assertIn("-File", captured["args"])
+            script_path = pathlib.Path(captured["args"][captured["args"].index("-File") + 1])
+            self.assertTrue(script_path.is_file())
+            text = script_path.read_text(encoding="utf-8-sig")
+            self.assertIn("/VERYSILENT", text)
+            self.assertIn(str(root), text)
+            self.assertEqual(captured["kwargs"]["stdin"], __import__("subprocess").DEVNULL)
+
+
+class DownloadAndVerifyTests(unittest.TestCase):
+    def _installer(self, root: pathlib.Path) -> UpdateInstaller:
+        exe = root / "MoMoLauncher.exe"
+        exe.write_bytes(b"MZ fake")
+        return UpdateInstaller(exe_path=exe, app_dir=root, installed=True, log=lambda m: None)
+
+    def test_download_stream_progress_and_verify(self):
+        payload = b"MZ" + b"x" * (1024 * 1024 + 100)
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  MoMoLauncher-Setup-12242.exe\n".encode()
+
+        def stream(method, url, **kwargs):
+            if url == GOOD_SUM:
+                return FakeResponse(sums, url=GOOD_SUM)
+            return FakeResponse(payload, url="https://release-assets.githubusercontent.com/release.exe", chunk=128 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            inst = self._installer(root)
+            with patch.object(ui.httpx, "stream", side_effect=stream):
+                target = inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+            self.assertTrue(target.is_file())
+            self.assertEqual(target.stat().st_size, len(payload))
+            self.assertEqual(inst.status()["status"], "verifying")  # worker 会继续推进状态
+
+    def test_hash_mismatch_is_rejected_and_file_not_installed(self):
+        payload = b"MZ" + b"x" * (1024 * 1024 + 100)
+        wrong = f"{'0' * 64}  MoMoLauncher-Setup-12242.exe\n".encode()
+
+        def stream(method, url, **kwargs):
+            if url == GOOD_SUM:
+                return FakeResponse(wrong, url=GOOD_SUM)
+            return FakeResponse(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            inst = self._installer(root)
+            with patch.object(ui.httpx, "stream", side_effect=stream):
+                with self.assertRaises(UpdateInstallError) as ctx:
+                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+            self.assertIn("SHA-256", str(ctx.exception))
+            self.assertEqual(inst.status()["status"], "verifying")
+
+    def test_untrusted_final_redirect_is_rejected(self):
+        payload = b"MZ" + b"x" * (1024 * 1024 + 100)
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  MoMoLauncher-Setup-12242.exe\n".encode()
+
+        def stream(method, url, **kwargs):
+            if url == GOOD_SUM:
+                return FakeResponse(sums, url=GOOD_SUM)
+            return FakeResponse(payload, url="https://evil.example/redirected.exe")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            inst = self._installer(root)
+            with patch.object(ui.httpx, "stream", side_effect=stream):
+                with self.assertRaises(UpdateInstallError) as ctx:
+                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+            self.assertIn("信任域名", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

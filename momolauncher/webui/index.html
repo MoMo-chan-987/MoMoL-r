@@ -224,7 +224,8 @@
           </div>
         </div>
         <div class="update-banner-actions">
-          <button class="primary" type="button" data-update-action="download">前往下载</button>
+          <button class="primary is-hidden" id="updateBannerInstallBtn" type="button" data-update-action="install">一键更新</button>
+          <button class="primary" id="updateBannerDownloadBtn" type="button" data-update-action="download">前往下载</button>
           <button class="ghost icon-only" type="button" data-update-action="dismiss-banner" title="本次暂不提醒">
             <svg><use href="#i-x"></use></svg>
           </button>
@@ -285,6 +286,12 @@
                 aria-label="便笺预览"
                 aria-busy="false"
               ></div>
+              <section
+                class="daily-tasks is-hidden"
+                id="dailyTasks"
+                role="region"
+                aria-label="今日任务"
+              ></section>
             </details>
 
             <details class="panel" data-panel="tasks" open>

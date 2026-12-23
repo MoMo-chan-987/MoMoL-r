@@ -65,7 +65,7 @@ DS 在构造每次请求时现算；`Verifier.send()` 在验证码重发时会�
 
 - 每轮先刷新 Cookie；对每个游戏用 `getUserGameRolesByCookie?game_biz=<hk4e_cn 等>` 取绑定角色，先调 `info` 查 `is_sign`、`total_sign_day`、`first_bind`，未签到再 POST `sign`。路径为 `/event/luna/<signgame>/home|info|sign`，并带同名的 `x-rpc-signgame` 头；【数据删除】 `hk4e`、【数据删除】 `zzz`（走 `act-nap-api`）、【数据删除】 `hyg`。旧的、不带游戏段的 `/event/luna/...` 正在灰度下线，部分账号会返回 `-500001`。
 - 奖励列表从 `home` 的 `awards` 取，按 `total_sign_day` 取对应奖励文案；已签到不重复提交；`first_bind` 会提示先手动签到一次；配置黑名单的用户跳过。签到接口返回 `-5003` 表示**今日已签到**，不要和便笺的 `+5003` 混淆。
-- 风控：BBS 域 `1034` 与签到响应内部的 `success=1`（v3）/`is_risk=true`（v4）不再自动识别或重试；验证码识别（打码狗/自定义接口）模块已整体移除，遇到时记为失败/跳过。便笺的 game_record 人工链是另一条链路（见 §2.7）。
+- 风控：BBS 域 `1034` 不再自动打码；Web 端【数据删除】任务会弹出 Geetest 人工验证，通过后带 `x-rpc-challenge` 重试一次（详见 desktop.md §4.5）；CLI 等无界面场景仍按失败跳过。签到响应内部的 `success=1`（v3）/`is_risk=true`（v4）仍只记为失败跳过。验证码识别（打码狗/自定义接口）模块已整体移除。便笺的 game_record 人工链是另一条独立链路（见 §2.7）。
 - 每个游戏之间按 `bbs.delay_seconds`（默认 1–3 秒）随机等待；单个角色异常只记失败，不中断其它角色与游戏。
 
 ### 1.5 【数据删除】社区任务
@@ -75,7 +75,7 @@ DS 在构造每次请求时现算；`Verifier.send()` 在验证码重发时会�
 - 任务状态：`GET https://bbs-api.miyoushe.com/apihub/wapi/getUserMissionsState?point_sn=myb`，读取 `can_get_points`、`already_received_points`、`total_points` 与 `states`；`mission_id` 58/59/60/61（或 `mission_key`）分别对应社区签到、看帖、点赞、分享。
 - 智能模式（`bbs.smart_mode`）按 `states` 的 `happened_times`、`threshold`、`is_get_award` 计算还差几次；社区签到后会复查进度，若 `can_get_points` 归零就跳过后面的看帖、点赞、分享。手动模式按 `checkin/read/like/share` 开关与任务状态执行。
 - 社区签到 `POST /apihub/app/api/signIn` 使用 `ds_x6(body)`，`1008` 表示今日已签到。看帖、点赞、分享走 App 请求头：`stuid/stoken/mid` 拼成的 Cookie、`crypto.ds(web=False)` 与设备信息；点赞后默认自动取消（`cancel_like`）。
-- `1034` 不再自动打码：只提示并跳过，记为失败；需要账号有 `stoken` 的旧验证链已移除。间隔也由 `bbs.delay_seconds` 控制。
+- `1034` 不再自动打码：Web 控制台会弹出 Geetest 人工验证（社区签到/看帖/点赞/分享，等待 180 秒；通过后重试一次），取消/超时/失败则记失败并跳过；CLI 不弹窗直接跳过。需要账号有 `stoken` 的旧自动识别链已移除。间隔也由 `bbs.delay_seconds` 控制。
 
 ### 1.6 入口、桌面壳与 Web 控制台
 
@@ -84,7 +84,7 @@ DS 在构造每次请求时现算；`Verifier.send()` 在验证码重发时会�
 - **每日调度**：`service/scheduler.py::DailyScheduler` 按 `schedule.time` 算下一次基准时间，到点后在 `jitter_minutes` 内随机延迟再执行；`run_on_start` 可启动即跑；`run_now()`（Web「立即执行」）拒绝并发；配置改动通过 `reload()` 重算。`run_fn` 就是 `WebApp.run_all()`。关闭到任务栏/托盘时调度继续，退出进程或选择 `exit` 关闭行为才停止。
 - **任务编排**：`service/runner.py::run_tasks()` 遍历账号（仅国服，无地区分发），依次执行 `game_checkin`、`cloud_game_checkin`、`bbs_tasks`（开关在 `features`），单个阶段异常只记失败，不中断后面的阶段与账号。开启 `bbs_tasks` 时先确保有可信 `device_fp`；结束时 `save_config()` 落盘刷新后的 Cookie 与 fp。**没有推送阶段。**
 - **Web 控制台**：`web.password` 存 SHA-256；登录会话 token 只在内存中，Cookie 名 `myq_token`（`HttpOnly; SameSite=Strict; Max-Age=604800`）。`need_auth` 只在监听非回环地址（如 `0.0.0.0`）时为真，此时 `/api/*` 需登录；本机回环（`127.0.0.1`/`localhost`/`::1`）无需密码，桌面首次启动免登录。`/api/desktop/settings` 与 `/api/desktop/launch-game` 只允许回环客户端（非回环 403）；`GET /api/desktop/info` 在外部监听时需先登录，非回环可读但 `local=false`。`GET /api/daily-note` 与两个 `POST /api/daily-note/verification/*` 也挂在 `/api/*` 认证层之后。前端首页（签到视图）内嵌便笺预览，与便笺页共享数据，见 §3.5。
-- **更新**：`/api/update/*` 与 `update` CLI 只检查 `MoMo-chan-987/MoMoL-r` 的公开 GitHub Release 并提示手动下载，不自动安装；旧 Git/GHCR/Docker 自更新与镜像已移除。详见 [desktop.md](desktop.md)。
+- **更新**：安装版（12241+）在「版本更新」中可一键下载、SHA-256 校验、静默安装并自动重启；源码/非安装版仍为只读检查 + 前往下载；`update` CLI 只读。旧 Git/GHCR/Docker 自更新与镜像已移除。详见 [desktop.md](desktop.md) §6。
 
 ### 1.7 关键模块表
 

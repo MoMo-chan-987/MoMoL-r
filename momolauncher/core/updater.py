@@ -48,7 +48,7 @@ INSTALLER_NAME_HINTS = ("setup", "installer", "安装")
 
 _VERSION_RE = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
 _VERSION_SEARCH_RE = re.compile(r"[vV]?(\d+)\.(\d+)\.(\d+)")
-# 版本号采用「月日 + 当日修订序号」：例如 12240、12241（2026-12-24 的第 0/1 版）。
+# 版本号采用「月日 + 当日修订序号」：例如 12241、12242（2026-12-24 的第 0/1 版）。
 _DATE_VERSION_RE = re.compile(r"^[vV]?(\d{5,7})(?:[-+].*)?$")
 _DATE_VERSION_SEARCH_RE = re.compile(r"[vV](\d{5,7})(?!\d)")
 
@@ -58,7 +58,7 @@ class UpdateError(RuntimeError):
 
 
 def parse_version(value: Any) -> tuple[int, int, int]:
-    """解析版本号：日期式 ``12240``（→ ``(12240, 0, 0)``）或旧式 ``v1.2.3``。
+    """解析版本号：日期式 ``12241``（→ ``(12241, 0, 0)``）或旧式 ``v1.2.3``。
 
     无法识别时抛 :class:`UpdateError`。
     """
@@ -74,7 +74,7 @@ def parse_version(value: Any) -> tuple[int, int, int]:
 
 
 def normalize_version(value: Any) -> str:
-    """把 ``v12240`` / ``12240`` 规整成 ``12240``，旧式 ``v0.2.0`` 规整成 ``0.2.0``；非法时仅去前缀展示。"""
+    """把 ``v12241`` / ``12241`` 规整成 ``12241``，旧式 ``v0.2.0`` 规整成 ``0.2.0``；非法时仅去前缀展示。"""
 
     text = str(value or "").strip()
     match = _VERSION_RE.match(text)
@@ -113,7 +113,7 @@ def _extract_version(*candidates: Any) -> str:
         date_match = _DATE_VERSION_RE.match(text)
         if date_match:
             return date_match.group(1)
-        # 兼容 tag 不是纯版本号的情况，例如 name="MoMoLauncher v12241"
+        # 兼容 tag 不是纯版本号的情况，例如 name="MoMoLauncher v12242"
         search = _VERSION_SEARCH_RE.search(text)
         if search:
             return ".".join(search.groups())
@@ -154,6 +154,24 @@ def _select_download_url(assets: Any, fallback: str) -> str:
     return candidates[0][2]
 
 
+def _select_checksum_url(assets: Any) -> str:
+    """从 Release assets 里找 ``SHA256SUMS.txt``（一键更新必须用它校验安装包）。"""
+
+    if not isinstance(assets, list):
+        return ""
+    for asset in assets:
+        if not isinstance(asset, Mapping):
+            continue
+        name = str(asset.get("name") or "").strip()
+        lowered = name.lower()
+        if lowered not in {"sha256sums.txt", "sha256sums", "sha256sum.txt"} and not lowered.startswith("sha256sums"):
+            continue
+        url = str(asset.get("browser_download_url") or asset.get("url") or "").strip()
+        if url:
+            return url
+    return ""
+
+
 def parse_release(payload: Mapping[str, Any], current_version: str | None = None) -> dict[str, Any]:
     """把 GitHub ``releases/latest`` 响应整理成契约里的 ``check`` 结构。
 
@@ -178,6 +196,7 @@ def parse_release(payload: Mapping[str, Any], current_version: str | None = None
     html_url = str(payload.get("html_url") or "").strip() or fallback_url
     release_name = name or f"{GITHUB_REPO_NAME} v{latest}"
     download_url = _select_download_url(payload.get("assets"), html_url)
+    checksum_url = _select_checksum_url(payload.get("assets"))
     draft = bool(payload.get("draft"))
     prerelease = bool(payload.get("prerelease"))
     published_at = str(payload.get("published_at") or payload.get("created_at") or "").strip()
@@ -191,6 +210,8 @@ def parse_release(payload: Mapping[str, Any], current_version: str | None = None
         # 旧 UI 同时用 html_url / release_url，这里保持一致
         "release_url": html_url,
         "download_url": download_url,
+        # 仅安装版一键更新使用；API 限流回退到 Atom 时为空（此时只能手动下载）
+        "checksum_url": checksum_url,
         "notes": _plain_notes(payload.get("body")),
         "published": not draft and not prerelease,
     }
@@ -318,7 +339,7 @@ def check_for_updates(current_version: str | None = None) -> dict[str, Any]:
 
 
 def format_check_message(check: Mapping[str, Any]) -> str:
-    """生成状态栏里的一句话：``发现新版本 v12241`` / ``当前已是最新版本``。"""
+    """生成状态栏里的一句话：``发现新版本 v12242`` / ``当前已是最新版本``。"""
 
     if check.get("has_update"):
         return f"发现新版本 v{check.get('latest')}"

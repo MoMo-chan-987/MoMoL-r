@@ -30,7 +30,7 @@ class PrivacyGuardRuleTests(unittest.TestCase):
         for path in (
             "config.yaml",
             "config.local.yaml",
-            "config-12240.yaml",
+            "config-12241.yaml",
             "data/credentials.yaml",
             "data/webview/Default/Cookies",
             "logs/momolauncher.log",
@@ -44,7 +44,7 @@ class PrivacyGuardRuleTests(unittest.TestCase):
             ".env",
             "releases/foo.har",
             "ex_m/Release/loader.release.exe",
-            "release/MoMoLauncher-Setup-12240.exe",
+            "release/MoMoLauncher-Setup-12241.exe",
             "dist/MoMoLauncher/MoMoLauncher.exe",
         ):
             with self.subTest(path=path):
@@ -105,7 +105,7 @@ class GitIgnoreAndHooksTests(unittest.TestCase):
         for path in (
             "config.yaml",
             "config.local.yaml",
-            "config-12240.yaml",
+            "config-12241.yaml",
             "data/credentials.yaml",
             "logs/momolauncher.log",
             "desktop-state.json",
@@ -118,7 +118,7 @@ class GitIgnoreAndHooksTests(unittest.TestCase):
             "backups/config.yaml",
             "exports/data.yaml",
             "ex_m/Release/loader.release.exe",
-            "release/MoMoLauncher-Setup-12240.exe",
+            "release/MoMoLauncher-Setup-12241.exe",
             "dist/MoMoLauncher/MoMoLauncher.exe",
         ):
             with self.subTest(path=path):

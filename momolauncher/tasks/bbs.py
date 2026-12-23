@@ -68,6 +68,7 @@ class BbsTasks:
         config: dict[str, Any],
         account: dict[str, Any],
         emit: Callable[[str], None] | None = None,
+        manual_challenge: Callable[..., str] | None = None,
     ) -> None:
         self.client = client
         self.config = config
@@ -75,7 +76,23 @@ class BbsTasks:
         self.bbs_config = config.get("bbs", {})
         self.device = config["device"]
         self.emit = emit
-        self.verifier = Verifier(client, config, account, self.device, emit)
+        # Web 端传入的人工验证回调：callable(scene, account, device, client) -> challenge
+        # 未提供时（CLI / 旧调用方）遇到 1034 仍只记录失败并跳过，保持旧行为。
+        self.manual_challenge = manual_challenge
+        self.verifier = Verifier(
+            client,
+            config,
+            account,
+            self.device,
+            emit,
+            manual_challenge=self._manual_challenge if manual_challenge is not None else None,
+        )
+
+    def _manual_challenge(self, scene: str) -> str:
+        """把 Verifier 的 scene 回调转给 Web 端 broker（broker 需要账号、设备与当前客户端创建验证）。"""
+        if self.manual_challenge is None:
+            return ""
+        return self.manual_challenge(scene, self.account, self.device, self.client)
 
     def run(self) -> list[str]:
         messages: list[str] = []
@@ -274,9 +291,10 @@ class BbsTasks:
             try:
                 self._add(messages, f"正在进行{forum['name']}社区签到")
                 body = json.dumps({"gids": forum["id"]}, separators=(",", ":"))
+                scene = f"{forum['name']} 社区签到"
                 data = self.verifier.send(
                     lambda extra: self._community_sign_once(headers, body, extra),
-                    "社区签到",
+                    scene,
                     lambda message: self._add(messages, message),
                 )
                 if data.get("retcode") == 0:
@@ -288,8 +306,8 @@ class BbsTasks:
                     self._add(messages, f"{forum['name']} 社区签到成功（今日已签到）")
                     success.append(f"{forum['name']}社区签到")
                 elif data.get("retcode") == CAPTCHA_RETCODE:
-                    self._add(messages, self._captcha_failure(f"{forum['name']} 社区签到"))
-                    failed.append(f"{forum['name']}社区签到触发验证码")
+                    self._add(messages, self._captcha_failure(scene))
+                    failed.append(f"{forum['name']}社区签到触发人机验证")
                 else:
                     reason = str(data.get("message") or "未知错误")
                     self._add(messages, f"{forum['name']} 社区签到失败: {reason}")
@@ -359,6 +377,9 @@ class BbsTasks:
                 if data.get("message") == "OK":
                     self._add(messages, f"阅读成功: {title}")
                     success.append(f"看帖 {title}")
+                elif data.get("retcode") == CAPTCHA_RETCODE:
+                    self._add(messages, self._captcha_failure(f"看帖 {title}"))
+                    failed.append(f"看帖 {title} 触发人机验证")
                 else:
                     reason = str(data.get("message") or "未知错误")
                     self._add(messages, f"阅读失败: {title} ({reason})")
@@ -388,7 +409,7 @@ class BbsTasks:
                         self._upvote(post_id, gids, True, lambda m: self._add(messages, m))
                 elif data.get("retcode") == CAPTCHA_RETCODE:
                     self._add(messages, self._captcha_failure(f"点赞 {title}"))
-                    failed.append(f"点赞 {title} 触发验证码")
+                    failed.append(f"点赞 {title} 触发人机验证")
                 else:
                     reason = str(data.get("message") or "未知错误")
                     self._add(messages, f"点赞失败: {title} ({reason})")
@@ -422,6 +443,9 @@ class BbsTasks:
                 if data.get("message") == "OK":
                     self._add(messages, f"分享成功: {title}")
                     success.append(f"分享 {title}")
+                elif data.get("retcode") == CAPTCHA_RETCODE:
+                    self._add(messages, self._captcha_failure(f"分享 {title}"))
+                    failed.append(f"分享 {title} 触发人机验证")
                 else:
                     reason = str(data.get("message") or "未知错误")
                     self._add(messages, f"分享失败: {title} ({reason})")
@@ -453,7 +477,7 @@ class BbsTasks:
         )
 
     def _captcha_failure(self, scene: str) -> str:
-        return f"{scene} 触发人机验证，已跳过"
+        return f"{scene} 触发人机验证，未完成或已取消，已跳过"
 
     def _sleep(self) -> None:
         span = self.bbs_config.get("delay_seconds", [1, 3])

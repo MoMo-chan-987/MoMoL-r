@@ -64,10 +64,14 @@ let deviceBusy = "";             // 正在进行的操作（fp / import / reset�
 let deviceImportDraft = "";      // 导入框里还没提交的文字，面板重绘时保留
 let updateState = null;          // GET /api/update/status 的结果
 let updateError = "";            // 读取或检查更新失败的原因
-let updateBusy = "";             // 正在进行的操作（check / auto-check），空表示空闲
+let updateBusy = "";             // 正在进行的操作（check / auto-check / install），空表示空闲
 let updateStatusPollTimer = 0;   // 后端后台检查中时的轻量轮询
 let updateStartupWaitTimer = 0;  // 等待后台线程完成首次检查（页面不重复打 GitHub）
 let updatePageChecked = false;
+let updateInstallPollTimer = 0;  // 安装版一键更新状态轮询（与后台检查轮询互不复用）
+let updateInstallPollInFlight = false;
+let updateInstallPollFailures = 0;
+let updateInstallExitPending = false; // 应用退出安装导致轮询失败：保持“正在安装并重启…”，不报错误
 const UPDATE_BANNER_DISMISS_KEY = "momolauncher.dismissed_update_release_v1";
 const UPDATE_INTERVAL_OPTIONS = [1, 3, 6, 12, 24];
 let desktopInfo = null;          // GET /api/desktop/info 的结果
@@ -82,6 +86,10 @@ let gameStartPollSeq = 0;
 const GAME_START_POLL_INTERVAL = 1200;
 const GAME_START_POLL_TIMEOUT = 180000;
 let desktopInfoSeq = 0;
+let dailyTasksState = null;      // GET /api/status 的 daily_tasks
+let dailyTasksSignature = "";    // 避免 3 秒轮询无变化时反复重建 DOM
+let taskVerificationHandling = false; // 正在处理 task_verification（防重复弹窗）
+let taskVerificationSkippedId = "";   // 本次已取消/失败/完成的 id，后端清掉 pending 前不再弹
 
 
 const $ = (id) => document.getElementById(id);
@@ -145,6 +153,7 @@ function renderConfig() {
   renderTaskModalBody();
   renderAccounts();
   renderShopConfig();
+  renderDailyTasks();
 }
 
 function renderGames() {
@@ -498,6 +507,8 @@ async function saveTaskModal() {
   closeTaskModal();
   renderTaskButtons();
   showToast(`${label} 已保存`);
+  renderDailyTasks();
+  refreshStatus().catch(() => {});
 }
 
 // 账号列表有高度上限，展开或编辑的卡片可能被截断，这里把它滚到完整可见
@@ -1083,6 +1094,8 @@ async function refreshStatus() {
   if (status.update) {
     syncUpdateFromStatus(status.update);
   }
+  dailyTasksState =
+    status.daily_tasks && typeof status.daily_tasks === "object" ? status.daily_tasks : null;
 
   if (login.running) {
     clearLoginCountdown();
@@ -1091,6 +1104,7 @@ async function refreshStatus() {
   }
   renderLoginSlot(login);
   $("runBtn").disabled = Boolean(scheduler.running);
+  renderDailyTasks();
   document.querySelectorAll("[data-login]").forEach((button) => {
     button.disabled = Boolean(login.running);
   });
@@ -1113,6 +1127,7 @@ async function refreshStatus() {
   }
   lastLoginStatus = login.status || "";
   observeCheckinForStarPrompt(scheduler);
+  handleTaskVerification(status.task_verification || null);
 }
 
 function isEditingShopConfig() {
@@ -1622,6 +1637,93 @@ function showGeetestDialog(data, options = {}) {
       },
     );
   });
+}
+
+// ---------------------------------------------------------------------------
+// BBS 社区任务 1034：轮询发现待人工验证 → 自动弹米游社安全验证 → 完成/取消
+// ---------------------------------------------------------------------------
+function taskVerificationConflict() {
+  if (document.querySelector(".modal-overlay") || document.getElementById("authOverlay")) return true;
+  if (noteVerifying) return true;
+  if (activeView === NOTE_VIEW && noteLoading) return true;
+  return false;
+}
+
+async function postTaskVerificationCancel(id) {
+  try {
+    await api("/api/task-verification/cancel", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function startTaskVerification(pending) {
+  const id = String(pending?.id || "").trim();
+  if (!id || taskVerificationHandling) return;
+  taskVerificationHandling = true;
+  let consume = false;
+  const account = String(pending?.account || "").trim();
+  const scene = String(pending?.scene || "").trim();
+  const message = String(pending?.message || "").trim() || "完成验证后将自动重试当前任务";
+  const subtitle = [account ? `账号 ${account}` : "", scene, message].filter(Boolean).join(" · ");
+  try {
+    await loadScriptOnce("https://static.geetest.com/static/js/gt.0.4.9.js");
+    await loadScriptOnce("https://static.geetest.com/v4/gt4.js");
+    // 脚本加载期间可能已有便笺验证/登录验证/任务弹窗出现：让给它，等下一次 3 秒轮询再试，不嵌套弹窗。
+    if (taskVerificationConflict()) return;
+    let validate;
+    try {
+      validate = await showGeetestDialog(pending?.captcha && typeof pending.captcha === "object" ? pending.captcha : {}, {
+        title: "米游社安全验证",
+        subtitle,
+      });
+    } catch (dialogError) {
+      if (/取消/.test(String(dialogError?.message || ""))) {
+        consume = true;
+        await postTaskVerificationCancel(id);
+        showToast("已取消安全验证，本次将跳过");
+        return;
+      }
+      throw dialogError;
+    }
+    if (!validate || typeof validate !== "object") {
+      throw new Error("安全验证没有返回结果，请重试");
+    }
+    consume = true;
+    const completed = await api("/api/task-verification/complete", {
+      method: "POST",
+      body: JSON.stringify({ id, ...validate }),
+    });
+    if (!completed?.ok) {
+      throw new Error("人机验证未通过，请重试");
+    }
+    showToast("安全验证通过，正在重试任务…");
+    // 验证通过后 pending 会立刻从 /api/status 移除；刷新失败也不回滚验证结果，交给下一轮轮询。
+    refreshStatus().catch(() => {});
+  } catch (error) {
+    consume = true;
+    await postTaskVerificationCancel(id);
+    showToast(`安全验证失败：${error?.message || "请稍后重试"}`);
+  } finally {
+    if (consume) taskVerificationSkippedId = id;
+    taskVerificationHandling = false;
+  }
+}
+
+function handleTaskVerification(rawPending) {
+  const pending = rawPending && typeof rawPending === "object" && rawPending.id ? rawPending : null;
+  const id = pending ? String(pending.id).trim() : "";
+  if (taskVerificationSkippedId && (!pending || id !== taskVerificationSkippedId)) {
+    taskVerificationSkippedId = "";
+  }
+  if (!pending || !id || taskVerificationHandling) return;
+  if (taskVerificationSkippedId === id) return;
+  if (taskVerificationConflict()) return;
+  startTaskVerification(pending);
 }
 
 async function sendCaptchaLogin(accountIndex) {
@@ -2890,6 +2992,289 @@ function updateDownloadUrl() {
   ).trim();
 }
 
+// ---------------------------------------------------------------------------
+// 安装版一键更新：仅安装版 + 新版安装包 + 校验文件齐全时可用
+// ---------------------------------------------------------------------------
+const UPDATE_INSTALL_POLL_INTERVAL = 700;
+const UPDATE_INSTALL_EXIT_MAX_FAILURES = 85; // 约 60 秒；应用退出后轮询失败不再报错
+const UPDATE_INSTALL_ACTIVE = new Set(["downloading", "verifying", "installing", "restarting"]);
+
+function updateInstallEligible() {
+  const state = updateState;
+  const check = state?.check || null;
+  const downloadUrl = String(check?.download_url || "").trim();
+  return Boolean(
+    check?.has_update &&
+      state?.install_supported &&
+      downloadUrl.toLowerCase().endsWith(".exe") &&
+      String(check?.checksum_url || "").trim(),
+  );
+}
+
+function extractUpdateInstall(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.install && typeof payload.install === "object") return { ...payload.install };
+  const { ok: _ok, ...rest } = payload;
+  return rest;
+}
+
+function normalizedUpdateInstall(raw) {
+  const data = raw && typeof raw === "object" ? raw : {};
+  const progress = Number(data.progress);
+  const downloaded = Number(data.downloaded);
+  const total = Number(data.total);
+  return {
+    status: String(data.status || "idle").trim() || "idle",
+    latest: String(data.latest || "").trim(),
+    progress: Number.isFinite(progress) ? Math.max(0, Math.min(100, Math.round(progress))) : 0,
+    downloaded: Number.isFinite(downloaded) ? Math.max(0, downloaded) : 0,
+    total: Number.isFinite(total) ? Math.max(0, total) : 0,
+    message: String(data.message || "").trim(),
+    error: String(data.error || "").trim(),
+  };
+}
+
+function updateInstallIsActive() {
+  if (updateInstallExitPending) return true;
+  return UPDATE_INSTALL_ACTIVE.has(normalizedUpdateInstall(updateState?.install).status);
+}
+
+function updateInstallHasError() {
+  if (updateInstallExitPending) return false;
+  return normalizedUpdateInstall(updateState?.install).status === "error";
+}
+
+function formatInstallMegabytes(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function updateInstallProgress(install) {
+  if (install.status === "downloading") return install.progress;
+  if (install.status === "verifying" || install.status === "installing" || install.status === "restarting") return 100;
+  return 0;
+}
+
+function updateInstallSummaryText() {
+  const install = normalizedUpdateInstall(updateState?.install);
+  if (updateInstallExitPending || install.status === "restarting" || install.status === "installing") {
+    return "正在安装并重启…";
+  }
+  if (install.status === "verifying") return "正在校验更新安装包…";
+  if (install.status === "downloading") {
+    return install.progress > 0 ? `正在下载更新 ${install.progress}%…` : "正在准备下载更新…";
+  }
+  return "正在一键更新…";
+}
+
+function updateInstallStatusHtml() {
+  const raw = updateState?.install;
+  const hasState = raw && typeof raw === "object";
+  if (!hasState && updateBusy !== "install") return "";
+  const install = normalizedUpdateInstall(raw);
+  const exitPending = Boolean(updateInstallExitPending && install.status !== "error");
+  let status = install.status;
+  if (!hasState) status = "downloading";
+  else if (exitPending) status = "installing";
+  const isError = status === "error" && !exitPending;
+  if (!UPDATE_INSTALL_ACTIVE.has(status) && !isError) return "";
+  const isExit = exitPending || status === "restarting";
+  const percent = updateInstallProgress({ ...install, status: isExit ? "restarting" : status });
+  let heading = "一键更新";
+  let badge = "";
+  let detail = "";
+  let metrics = "";
+  if (isError) {
+    heading = "一键更新未完成";
+    badge = "可重试";
+    detail = install.error || install.message || "一键更新失败，请重试或前往下载。";
+  } else if (isExit) {
+    heading = "正在安装并重启";
+    badge = "即将重启";
+    detail = "正在安装并重启…";
+  } else if (status === "installing") {
+    heading = "正在安装更新";
+    badge = "安装中";
+    detail = install.message || "正在安装更新，应用即将退出并重启…";
+  } else if (status === "verifying") {
+    heading = "正在校验安装包";
+    badge = "校验中";
+    detail = install.message || "正在校验安装包 SHA-256…";
+  } else {
+    heading = "正在下载更新包";
+    badge = `${percent}%`;
+    const downloaded = formatInstallMegabytes(install.downloaded);
+    const total = formatInstallMegabytes(install.total);
+    if (downloaded) metrics = total ? `已下载 ${downloaded} / ${total}` : `已下载 ${downloaded}`;
+    else if (total) metrics = `安装包大小 ${total}`;
+    detail = install.message || (metrics ? "正在下载更新包…" : "正在准备下载…");
+    if (metrics && /MB/i.test(detail)) metrics = "";
+  }
+  return `<div class="update-install is-${escapeAttr(isError ? "error" : isExit ? "restarting" : status)}" role="status" aria-live="polite">
+      <div class="update-install-head">
+        <strong>${escapeHtml(heading)}</strong>
+        <span class="update-install-badge">${escapeHtml(badge)}</span>
+      </div>
+      ${
+        isError
+          ? ""
+          : `<div class="update-progress" role="progressbar" aria-label="一键更新进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${escapeAttr(detail)}"><span style="width:${percent}%"></span></div>`
+      }
+      ${metrics ? `<p class="update-install-metrics">${escapeHtml(metrics)}</p>` : ""}
+      <p class="update-install-detail">${escapeHtml(detail)}</p>
+    </div>`;
+}
+
+function stopUpdateInstallPolling() {
+  if (updateInstallPollTimer) {
+    clearInterval(updateInstallPollTimer);
+    updateInstallPollTimer = 0;
+  }
+  updateInstallPollInFlight = false;
+}
+
+function startUpdateInstallPolling() {
+  if (updateInstallPollTimer) return;
+  updateInstallPollFailures = 0;
+  updateInstallPollTimer = setInterval(() => {
+    pollUpdateInstallStatus();
+  }, UPDATE_INSTALL_POLL_INTERVAL);
+}
+
+async function pollUpdateInstallStatus() {
+  if (updateInstallPollInFlight) return;
+  updateInstallPollInFlight = true;
+  try {
+    const data = await api("/api/update/install-status");
+    updateInstallPollFailures = 0;
+    updateInstallExitPending = false;
+    const install = extractUpdateInstall(data);
+    if (install) {
+      updateState = { ...(updateState || {}), install };
+    }
+    const normalized = normalizedUpdateInstall(install);
+    if (normalized.status === "error") {
+      stopUpdateInstallPolling();
+      if (updateBusy === "install") updateBusy = "";
+      renderUpdatePanel();
+      updateTopbarBadge();
+      showToast(`一键更新失败：${normalized.error || normalized.message || "请重试或前往下载"}`);
+    } else if (normalized.status === "restarting") {
+      stopUpdateInstallPolling();
+      renderUpdatePanel();
+      updateTopbarBadge();
+    } else if (!UPDATE_INSTALL_ACTIVE.has(normalized.status)) {
+      stopUpdateInstallPolling();
+      if (updateBusy === "install") updateBusy = "";
+      renderUpdatePanel();
+      updateTopbarBadge();
+    } else {
+      renderUpdatePanel();
+      updateTopbarBadge();
+    }
+  } catch {
+    // 应用退出执行安装时，安装状态轮询会连接失败；这不是安装失败，不要弹错误/写 error 状态。
+    updateInstallPollFailures += 1;
+    updateInstallExitPending = true;
+    updateInstallPollInFlight = false;
+    renderUpdatePanel();
+    updateTopbarBadge();
+    if (updateInstallPollFailures >= UPDATE_INSTALL_EXIT_MAX_FAILURES) {
+      stopUpdateInstallPolling();
+    }
+    return;
+  } finally {
+    updateInstallPollInFlight = false;
+  }
+}
+
+function syncUpdateInstallPollingFromState() {
+  const install = normalizedUpdateInstall(updateState?.install);
+  if (["downloading", "verifying", "installing"].includes(install.status)) {
+    if (!updateInstallPollTimer) startUpdateInstallPolling();
+  } else if (install.status === "restarting" || install.status === "error") {
+    stopUpdateInstallPolling();
+    if (install.status === "error" && updateBusy === "install" && !updateInstallExitPending) {
+      updateBusy = "";
+    }
+  }
+}
+
+async function startUpdateInstall() {
+  if (updateBusy || updateState?.checking) return;
+  if (!updateInstallEligible() || updateInstallIsActive()) return;
+  updateBusy = "install";
+  updateInstallExitPending = false;
+  updateInstallPollFailures = 0;
+  stopUpdateStatusPolling();
+  updateState = {
+    ...(updateState || {}),
+    install: {
+      ...(updateState?.install && typeof updateState.install === "object" ? updateState.install : {}),
+      status: "downloading",
+      latest: updateState?.check?.latest || updateState?.install?.latest || "",
+      progress: 0,
+      downloaded: 0,
+      total: 0,
+      message: "正在准备一键更新…",
+      error: "",
+    },
+  };
+  renderUpdatePanel();
+  updateTopbarBadge();
+  try {
+    const data = await api("/api/update/install", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    const responseInstall = extractUpdateInstall(data);
+    const previous = updateState?.install && typeof updateState.install === "object" ? updateState.install : {};
+    const next = { ...previous, ...(responseInstall || {}) };
+    if (!next.status) next.status = "downloading";
+    updateState = { ...(updateState || {}), install: next };
+    updateInstallExitPending = false;
+    const status = normalizedUpdateInstall(next).status;
+    if (status === "error") {
+      updateBusy = "";
+      stopUpdateInstallPolling();
+      renderUpdatePanel();
+      updateTopbarBadge();
+      showToast(`一键更新失败：${next.error || next.message || "请重试或前往下载"}`);
+      return;
+    }
+    renderUpdatePanel();
+    updateTopbarBadge();
+    if (UPDATE_INSTALL_ACTIVE.has(status) || status === "idle") startUpdateInstallPolling();
+  } catch (error) {
+    if (error?.status) {
+      // 明确的 HTTP 4xx/409：后端拒绝了安装请求（例如非本机、无更新、校验不满足），显示错误并允许重试。
+      updateBusy = "";
+      updateInstallExitPending = false;
+      stopUpdateInstallPolling();
+      const message = desktopErrorText(error, "启动一键更新失败，请重试或前往下载。");
+      updateState = {
+        ...(updateState || {}),
+        install: {
+          ...(updateState?.install && typeof updateState.install === "object" ? updateState.install : {}),
+          status: "error",
+          error: message,
+          message,
+        },
+      };
+      renderUpdatePanel();
+      updateTopbarBadge();
+      showToast(`一键更新失败：${message}`);
+      return;
+    }
+    // 网络层失败：可能安装器已接管并让应用退出；不误报错误，继续轮询安装状态。
+    updateInstallExitPending = true;
+    renderUpdatePanel();
+    updateTopbarBadge();
+    startUpdateInstallPolling();
+  }
+}
+
 // 外部链接：桌面壳提供 pywebview.api.open_external 时优先走它，否则在新标签页打开。
 function openExternal(url) {
   const target = String(url || "").trim();
@@ -2960,6 +3345,24 @@ function updateReminderBanner() {
   const shouldShow = hasUpdate && (!releaseKey || readDismissedUpdateRelease() !== releaseKey);
   banner.classList.toggle("is-hidden", !shouldShow);
   scheduleLogFit();
+
+  const installable = updateInstallEligible();
+  const installActive = updateInstallIsActive();
+  const installBtn = $("updateBannerInstallBtn");
+  const downloadBtn = $("updateBannerDownloadBtn");
+  if (installBtn) {
+    installBtn.classList.toggle("is-hidden", !installable);
+    if (installable) {
+      installBtn.textContent = `一键更新到 ${updateVersionText(check?.latest || updateState?.install?.latest)}`;
+      installBtn.disabled = Boolean(updateBusy || updateState?.checking || installActive);
+      installBtn.classList.toggle("is-loading", installActive || updateBusy === "install");
+      installBtn.title = installActive ? "正在一键更新，请稍候…" : "下载、校验并安装更新，完成后自动重启";
+    }
+  }
+  if (downloadBtn) {
+    downloadBtn.classList.toggle("primary", !installable);
+    downloadBtn.classList.toggle("ghost", installable);
+  }
   if (!shouldShow) return;
 
   const titleEl = $("updateBannerTitle");
@@ -2990,14 +3393,22 @@ function updateTopbarBadge() {
   const summaryNote = $("updateSummaryNote");
   const check = updateState?.check || null;
   const hasUpdate = Boolean(check?.has_update);
+  const installActive = updateInstallIsActive();
+  const installFailed = updateInstallHasError();
   const cfgUpdate = config?.update || updateState?.config || {};
   const checkOnStart = Boolean(cfgUpdate.check_on_start ?? true);
   const intervalHours = normalizedUpdateInterval(cfgUpdate.check_interval_hours ?? 6);
   if (badgeBtn) badgeBtn.classList.toggle("is-hidden", !hasUpdate);
   if (badgeBtn) {
-    badgeBtn.title = hasUpdate
-      ? `发现新版本 ${updateVersionText(check?.latest)}，点击查看更新`
-      : "发现新版本，点击查看更新";
+    if (installActive || updateBusy === "install") {
+      badgeBtn.title = "正在一键更新，点击查看进度";
+    } else if (installFailed) {
+      badgeBtn.title = "一键更新失败，点击查看并重试";
+    } else {
+      badgeBtn.title = hasUpdate
+        ? `发现新版本 ${updateVersionText(check?.latest)}，点击查看更新`
+        : "发现新版本，点击查看更新";
+    }
   }
   if (badgeText && hasUpdate) {
     badgeText.textContent = "新版本";
@@ -3005,6 +3416,10 @@ function updateTopbarBadge() {
   if (summaryNote) {
     if (updateBusy === "check" || updateBusy === "auto-check" || updateState?.checking) {
       summaryNote.textContent = "正在检查 GitHub Release…";
+    } else if (installActive || updateBusy === "install") {
+      summaryNote.textContent = updateInstallSummaryText();
+    } else if (installFailed) {
+      summaryNote.textContent = "一键更新失败，点击查看";
     } else if (hasUpdate) {
       summaryNote.textContent = `发现新版本 ${updateVersionText(check.latest)} · 点击查看并下载`;
     } else if (updateError || updateState?.last_error || updateState?.status === "error") {
@@ -3057,7 +3472,9 @@ function syncUpdateFromStatus(snapshot) {
     String(prev.message || "") !== String(snapshot.message || "") ||
     String(prev.last_error || "") !== String(snapshot.last_error || "") ||
     String(prev.next_check_at || "") !== String(snapshot.next_check_at || "") ||
-    JSON.stringify(prev.check || null) !== JSON.stringify(snapshot.check || null);
+    JSON.stringify(prev.check || null) !== JSON.stringify(snapshot.check || null) ||
+    (snapshot.install !== undefined &&
+      JSON.stringify(prev.install || null) !== JSON.stringify(snapshot.install || null));
   if (!changed) return;
   updateState = {
     ...prev,
@@ -3068,6 +3485,7 @@ function syncUpdateFromStatus(snapshot) {
   };
   if (updateState.checking && !updateBusy) startUpdateStatusPolling();
   else if (!updateState.checking) stopUpdateStatusPolling();
+  syncUpdateInstallPollingFromState();
   renderUpdatePanel();
   updateTopbarBadge();
 }
@@ -3113,6 +3531,7 @@ function waitForStartupUpdateCheck() {
       const data = await api("/api/update/status");
       updateState = { ...(updateState || {}), ...data };
       updateError = data?.last_error || "";
+      syncUpdateInstallPollingFromState();
       renderUpdatePanel();
       updateTopbarBadge();
       if (data?.checking) return;
@@ -3141,6 +3560,7 @@ async function loadUpdateStatus({ triggerAutoCheck = false } = {}) {
   }
   if (updateState?.checking) startUpdateStatusPolling();
   else stopUpdateStatusPolling();
+  syncUpdateInstallPollingFromState();
   renderUpdatePanel();
   updateTopbarBadge();
   if (
@@ -3227,7 +3647,18 @@ function renderUpdatePanel() {
     : [...UPDATE_INTERVAL_OPTIONS, checkIntervalHours].sort((a, b) => a - b);
   const checkLabel = isChecking ? "检查中…" : "检查更新";
   const downloadLabel = hasUpdate ? "前往下载" : "打开发布页";
-  const downloadTone = hasUpdate ? "primary" : "ghost";
+  const installable = updateInstallEligible();
+  const installActive = updateInstallIsActive();
+  const installDisabled = Boolean(busy || installActive);
+  const installLatestVersion = updateVersionText(check?.latest || state.install?.latest || local.version);
+  const installBtnHtml = installable
+    ? `<button class="primary update-install-btn${installActive || updateBusy === "install" ? " is-loading" : ""}" type="button" data-update-action="install" ${installDisabled ? "disabled" : ""} title="下载、校验并安装更新，完成后自动重启">
+        <svg><use href="#i-download"></use></svg>
+        <span>一键更新到 ${escapeHtml(installLatestVersion)}</span>
+      </button>`
+    : "";
+  const downloadTone = hasUpdate && !installable ? "primary" : "ghost";
+  const installHtml = updateInstallStatusHtml();
 
   host.innerHTML = `
     <div class="device-facts">
@@ -3245,7 +3676,9 @@ function renderUpdatePanel() {
     </div>
     ${notesHtml}
     ${statusHtml}
+    ${installHtml}
     <div class="device-actions update-release-actions">
+      ${installBtnHtml}
       <button class="ghost" type="button" data-update-action="check" ${disabled}>
         <svg><use href="#i-refresh"></use></svg>
         <span>${checkLabel}</span>
@@ -3261,7 +3694,7 @@ function renderUpdatePanel() {
           <input id="updateCheckOnStart" type="checkbox" ${checkOnStart ? "checked" : ""} data-autosave />
           <span class="update-check-copy">
             <strong>自动检查更新</strong>
-            <small>启动时及后台定时检查 GitHub Release，仅提示，不自动安装</small>
+            <small>启动时及后台定时检查 GitHub Release，发现新版本时提示</small>
           </span>
         </label>
         <div class="update-interval-row">
@@ -3276,7 +3709,7 @@ function renderUpdatePanel() {
           </select>
         </div>
       </div>
-      <p class="task-note">发现新版本时会提示并打开 GitHub Release 页面，由你决定是否下载安装；当前版本不会被自动替换。</p>
+      <p class="task-note">发现新版本时会提示：安装版可一键下载、校验、安装并自动重启；源码/非安装版可前往下载（GitHub Release）。自动检查只读取发布信息，不会直接改动当前版本。</p>
     </div>
   `;
 }
@@ -3339,6 +3772,7 @@ function bindUpdateEvents() {
     if (!button || button.disabled) return;
     const action = button.dataset.updateAction;
     if (action === "check") checkForUpdate();
+    else if (action === "install") startUpdateInstall();
     else if (action === "download") openUpdateDownload();
     else if (action === "open") openUpdatePanel();
     else if (action === "dismiss-banner") dismissUpdateBanner();
@@ -3551,6 +3985,319 @@ function refreshDashboard() {
   return Promise.all([loadConfig({ checkUpdate: true }), refreshStatus()]).catch(
     (error) => showToast(error.message),
   );
+}
+
+// ---------------------------------------------------------------------------
+// 首页「今日任务」：读取 /api/status 的 daily_tasks（与便笺预览相互独立）
+// ---------------------------------------------------------------------------
+const DAILY_TASK_TONES = {
+  done: "ok",
+  already: "already",
+  partial: "warn",
+  failed: "error",
+  verify: "warn",
+  skipped: "muted",
+  not_run: "muted",
+};
+const DAILY_TASK_GROUP_LABELS = {
+  done: "已完成",
+  already: "已签到",
+  partial: "部分完成",
+  failed: "失败",
+  verify: "待验证",
+  skipped: "已跳过",
+  not_run: "待执行",
+};
+const DAILY_TASK_ITEM_LABELS = {
+  done: "签到成功",
+  already: "已签到",
+  partial: "部分完成",
+  failed: "失败",
+  verify: "待验证",
+  skipped: "已跳过",
+  not_run: "待执行",
+};
+const DAILY_TASK_CLOUD_LABELS = {
+  done: "已签到",
+  already: "已签到",
+  partial: "部分完成",
+  failed: "失败",
+  verify: "待验证",
+  skipped: "已跳过",
+  not_run: "待执行",
+};
+const DAILY_TASK_BBS_ITEM_LABELS = {
+  done: "已完成",
+  already: "已签到",
+  partial: "部分完成",
+  failed: "失败",
+  verify: "待验证",
+  skipped: "已跳过",
+  not_run: "待执行",
+};
+const DAILY_TASK_FORUM_LABELS = {
+  done: "已签到",
+  already: "今日已签到",
+  partial: "部分完成",
+  failed: "失败",
+  verify: "待验证",
+  skipped: "已跳过",
+  not_run: "待执行",
+};
+
+function dailyTaskNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function dailyTaskStatusPill(status, labels) {
+  const key = String(status || "not_run").trim();
+  const tone = DAILY_TASK_TONES[key] || "muted";
+  const label = labels[key] || (key === "not_run" ? "待执行" : key);
+  return `<span class="daily-status is-${tone}">${escapeHtml(label)}</span>`;
+}
+
+function dailyTaskConfigured(dt) {
+  const features = config?.features || {};
+  return {
+    game: Boolean(dt?.game?.configured ?? features.game_checkin),
+    cloud: Boolean(dt?.cloud?.configured ?? features.cloud_game_checkin),
+    bbs: Boolean(dt?.bbs?.configured ?? features.bbs_tasks),
+  };
+}
+
+function dailyTaskGameSectionHtml(game, configured) {
+  if (!configured) return "";
+  const games = Array.isArray(game?.games) ? game.games : [];
+  const configuredGames = Array.isArray(config?.games?.enabled) ? config.games.enabled.length : games.length;
+  const gamesHtml = games
+    .map((entry) => {
+      const key = String(entry?.key || "");
+      const name = String(entry?.name || key || "游戏");
+      const items = Array.isArray(entry?.items) ? entry.items : [];
+      const gameNote = String(entry?.note || "").trim();
+      const rows = items
+        .map((item) => {
+          const account = String(item?.account ?? "").trim();
+          const role = String(item?.role ?? "").trim();
+          const reward = String(item?.reward ?? "").trim();
+          const note = String(item?.note ?? "").trim();
+          const main = role || account || "角色";
+          const meta = [];
+          if (reward) {
+            meta.push(`<span class="daily-reward"><svg aria-hidden="true"><use href="#i-check"></use></svg>${escapeHtml(reward)}</span>`);
+          }
+          if (note) meta.push(`<span class="daily-note">${escapeHtml(note)}</span>`);
+          return `<li class="daily-item">
+            <div class="daily-item-main">
+              <strong>${escapeHtml(main)}</strong>
+              ${role && account ? `<span class="daily-item-account">账号 ${escapeHtml(account)}</span>` : ""}
+            </div>
+            ${dailyTaskStatusPill(item?.status, DAILY_TASK_ITEM_LABELS)}
+            ${meta.length ? `<div class="daily-item-meta">${meta.join("")}</div>` : ""}
+          </li>`;
+        })
+        .join("");
+      const emptyText = game?.ran ? gameNote || "暂无角色签到记录" : "今日尚未执行";
+      return `<div class="daily-game">
+        <div class="daily-game-head">
+          <strong>${escapeHtml(name)}</strong>
+          ${dailyTaskStatusPill(entry?.status, DAILY_TASK_GROUP_LABELS)}
+        </div>
+        ${gameNote && items.length ? `<p class="daily-game-note">${escapeHtml(gameNote)}</p>` : ""}
+        ${rows ? `<ul class="daily-items">${rows}</ul>` : `<p class="daily-empty">${escapeHtml(emptyText)}</p>`}
+      </div>`;
+    })
+    .join("");
+  const emptyText = game?.ran
+    ? configuredGames
+      ? "本次没有游戏签到记录。"
+      : "还没有选择要签到的游戏，请到「任务配置」里勾选。"
+    : "今日尚未执行";
+  return `<section class="daily-section daily-section-game" aria-label="游戏签到">
+    <div class="daily-section-head">
+      <strong>游戏签到</strong>
+      <span class="daily-section-sub">${games.length ? `${games.length} 个游戏` : "社区签到"}</span>
+    </div>
+    ${gamesHtml || `<p class="daily-empty">${escapeHtml(emptyText)}</p>`}
+  </section>`;
+}
+
+function dailyTaskCloudSectionHtml(cloud, configured) {
+  if (!configured) return "";
+  const games = Array.isArray(cloud?.games) ? cloud.games : [];
+  const configuredGames = Array.isArray(config?.cloud_games?.enabled) ? config.cloud_games.enabled.length : games.length;
+  const rows = games
+    .map((entry) => {
+      const key = String(entry?.key || "");
+      const name = String(entry?.name || key || "云游戏");
+      const note = String(entry?.note || "").trim();
+      return `<li class="daily-cloud-row">
+        <div class="daily-cloud-main">
+          <span class="daily-cloud-icon" aria-hidden="true"><svg><use href="#i-cloud"></use></svg></span>
+          <strong>${escapeHtml(name)}</strong>
+        </div>
+        <div class="daily-cloud-side">
+          ${note ? `<span class="daily-note">${escapeHtml(note)}</span>` : ""}
+          ${dailyTaskStatusPill(entry?.status, DAILY_TASK_CLOUD_LABELS)}
+        </div>
+      </li>`;
+    })
+    .join("");
+  const emptyText = cloud?.ran
+    ? configuredGames
+      ? "本次没有云游戏签到记录。"
+      : "还没有选择要签到的云游戏，请到「任务配置」里勾选。"
+    : "今日尚未执行";
+  return `<section class="daily-section daily-section-cloud" aria-label="云游戏签到">
+    <div class="daily-section-head">
+      <strong>云游戏签到</strong>
+      <span class="daily-section-sub">${games.length ? `${games.length} 个云游戏` : "云游戏"}</span>
+    </div>
+    ${rows ? `<ul class="daily-cloud-list">${rows}</ul>` : `<p class="daily-empty">${escapeHtml(emptyText)}</p>`}
+  </section>`;
+}
+
+function dailyTaskBbsSectionHtml(bbs, configured) {
+  if (!configured) return "";
+  const items = Array.isArray(bbs?.items) ? bbs.items : [];
+  const forums = Array.isArray(bbs?.forums) ? bbs.forums : [];
+  const counts = bbs?.counts && typeof bbs.counts === "object" ? bbs.counts : {};
+  const failures = Array.isArray(bbs?.failures)
+    ? bbs.failures.map((item) => String(item ?? "").trim()).filter(Boolean)
+    : [];
+  const received = dailyTaskNumber(bbs?.received, 0);
+  const canGet = dailyTaskNumber(bbs?.can_get, 0);
+  const possible = dailyTaskNumber(bbs?.possible, 0);
+  const total = dailyTaskNumber(bbs?.total, 0);
+  const expected = possible > 0 ? possible : received + canGet;
+  const percent = expected > 0 ? Math.max(0, Math.min(100, Math.round((received * 100) / expected))) : 0;
+
+  const itemsHtml = items
+    .map((item) => {
+      const key = String(item?.key || "");
+      const name = String(item?.name || key || "任务");
+      const status = String(item?.status || "not_run");
+      const rawCount = counts[key];
+      const hasCount = rawCount !== undefined && rawCount !== null && rawCount !== "";
+      const count = dailyTaskNumber(rawCount, 0);
+      const unit = key === "read" ? "篇" : key === "like" || key === "share" ? "次" : "";
+      const showCount = hasCount && (count > 0 || ["done", "partial"].includes(status));
+      return `<li class="daily-bbs-item">
+        <span class="daily-bbs-item-name">${escapeHtml(name)}</span>
+        ${showCount ? `<span class="daily-count">${count}${unit ? ` ${unit}` : ""}</span>` : ""}
+        ${dailyTaskStatusPill(status, DAILY_TASK_BBS_ITEM_LABELS)}
+      </li>`;
+    })
+    .join("");
+
+  const forumRows = forums
+    .map((forum) => {
+      const name = String(forum?.name || forum?.id || "社区");
+      const note = String(forum?.note || "").trim();
+      return `<li class="daily-forum">
+        <span class="daily-forum-name">${escapeHtml(name)}</span>
+        ${dailyTaskStatusPill(forum?.status, DAILY_TASK_FORUM_LABELS)}
+        ${note ? `<span class="daily-forum-note">${escapeHtml(note)}</span>` : ""}
+      </li>`;
+    })
+    .join("");
+
+  const failuresHtml = failures.length
+    ? `<div class="daily-failures" role="note">
+        <strong>失败项</strong>
+        <ul>${failures.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+      </div>`
+    : "";
+
+  return `<section class="daily-section daily-section-bbs" aria-label="米游币任务">
+    <div class="daily-section-head">
+      <strong>米游币任务</strong>
+      <span class="daily-section-sub">社区签到 · 看帖 · 点赞 · 分享</span>
+    </div>
+    <div class="daily-bbs-progress">
+      <div class="daily-bbs-top">
+        <strong>今日米游币进度</strong>
+        <span class="daily-bbs-nums">已得 <b>${received}</b> / 预计 <b>${expected}</b></span>
+      </div>
+      <div class="daily-bar" role="progressbar" aria-label="今日已得米游币进度" aria-valuemin="0" aria-valuemax="${Math.max(expected, received, 1)}" aria-valuenow="${received}" aria-valuetext="已得 ${received} 米游币，还可获得 ${canGet}，预计总共 ${expected}">
+        <span class="daily-bar-fill" style="width:${percent}%"></span>
+      </div>
+      <div class="daily-bbs-sub">
+        <span>已得 <b>${received}</b></span>
+        <span>还可获得 <b>${canGet}</b></span>
+        <span>预计总共 <b>${expected}</b></span>
+        ${total > 0 ? `<span>当前总计 <b>${total}</b></span>` : ""}
+      </div>
+    </div>
+    ${itemsHtml ? `<ul class="daily-bbs-items">${itemsHtml}</ul>` : `<p class="daily-empty">还没有启用米游币任务项。</p>`}
+    ${forums.length ? `<div class="daily-forums-wrap"><div class="daily-subhead">社区签到明细</div><ul class="daily-forums">${forumRows}</ul></div>` : ""}
+    ${failuresHtml}
+  </section>`;
+}
+
+function renderDailyTasks(force = false) {
+  const host = $("dailyTasks");
+  if (!host) return;
+  const dt = dailyTasksState;
+  const configured = dailyTaskConfigured(dt);
+  const anyConfigured = configured.game || configured.cloud || configured.bbs;
+  if (!dt || !anyConfigured) {
+    host.classList.add("is-hidden");
+    host.classList.remove("is-running");
+    if (dailyTasksSignature) host.innerHTML = "";
+    dailyTasksSignature = "";
+    return;
+  }
+  const running = Boolean(dt.running || $("runBtn")?.disabled);
+  const cfgKey = JSON.stringify([
+    configured,
+    config?.games?.enabled || [],
+    config?.cloud_games?.enabled || [],
+    config?.bbs?.forums || [],
+    Boolean(config?.bbs?.checkin),
+    Boolean(config?.bbs?.read),
+    Boolean(config?.bbs?.like),
+    Boolean(config?.bbs?.share),
+  ]);
+  const signature = JSON.stringify({ dt, cfgKey, running });
+  if (!force && signature === dailyTasksSignature) return;
+  dailyTasksSignature = signature;
+
+  const stateTone = running ? "running" : dt.ran ? "done" : "waiting";
+  const stateText = running ? "执行中" : dt.ran ? "今日已执行" : "今日尚未执行";
+  const dateText = String(dt.date || "").trim();
+  const updatedText = String(dt.updated_at || "").trim();
+  const metaParts = [];
+  if (dateText) metaParts.push(escapeHtml(dateText));
+  if (updatedText) metaParts.push(`更新于 ${escapeHtml(updatedText)}`);
+  const sections = [
+    dailyTaskGameSectionHtml(dt.game, configured.game),
+    dailyTaskCloudSectionHtml(dt.cloud, configured.cloud),
+    dailyTaskBbsSectionHtml(dt.bbs, configured.bbs),
+  ]
+    .filter(Boolean)
+    .join("");
+
+  host.classList.remove("is-hidden");
+  host.classList.toggle("is-running", running);
+  host.innerHTML = `<div class="daily-tasks-head">
+      <div class="daily-tasks-title">
+        <span class="daily-tasks-icon" aria-hidden="true"><svg><use href="#i-clipboard"></use></svg></span>
+        <div class="daily-tasks-heading">
+          <strong>今日任务</strong>
+          <span class="daily-tasks-meta" aria-live="polite">
+            <span class="daily-task-state is-${stateTone}"><span class="daily-task-dot" aria-hidden="true"></span>${stateText}</span>
+            ${metaParts.length ? metaParts.map((part) => `<span class="daily-meta-text">${part}</span>`).join('<span class="daily-meta-sep" aria-hidden="true">·</span>') : ""}
+          </span>
+        </div>
+      </div>
+      <button class="ghost daily-tasks-run" type="button" data-daily-tasks-run title="立即执行今日任务" aria-label="立即执行今日任务" ${running ? "disabled" : ""}>
+        <svg><use href="#i-play"></use></svg>
+        <span>${running ? "执行中…" : "立即执行"}</span>
+      </button>
+    </div>
+    <div class="daily-tasks-body">${sections}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -4891,6 +5638,11 @@ function bindEvents() {
   $("runBtn").addEventListener("click", () =>
       runNow().catch((error) => showToast(error.message)),
   );
+  $("dailyTasks")?.addEventListener("click", (event) => {
+    const button = event.target?.closest?.("[data-daily-tasks-run]");
+    if (!button || button.disabled) return;
+    runNow().catch((error) => showToast(error.message));
+  });
   $("logs").addEventListener("scroll", () => {
     logsPinnedToBottom = isScrolledNearBottom($("logs"));
   });

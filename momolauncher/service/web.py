@@ -55,10 +55,13 @@ from ..tasks.daily_note import (
     verify_note_verification,
 )
 from ..tasks.shop_exchange import BJT, ShopExchange
+from .daily_status import DailyStatus, daily_status_path
 from .daily_note import query_daily_notes
 from .exchange_scheduler import ExchangeScheduler
 from .runner import run_tasks
 from .scheduler import DailyScheduler
+from .task_verification import TaskVerificationBroker
+from .update_installer import UpdateInstallBusy, UpdateInstallError, UpdateInstaller
 
 WEB_ROOT = pathlib.Path(__file__).resolve().parents[1] / "webui"
 
@@ -141,6 +144,15 @@ class WebApp:
         # 实时便笺 1034 人工验证：id -> 待提交的验证任务；账号名 -> (challenge, 到期 monotonic)
         self._note_verifications: dict[str, dict[str, Any]] = {}
         self._note_challenges: dict[str, tuple[str, float]] = {}
+        # 米游币 BBS 1034 人工 Geetest：broker 只保存内存 pending，由 /api/task-verification/* 完成/取消
+        # 超时默认 180s（task_verification.TASK_VERIFICATION_TIMEOUT_SECONDS）；可在测试里改 app.task_verification.timeout
+        self.task_verification = TaskVerificationBroker(emit=lambda message: self.log(message, "bbs"))
+        # 首页「今日任务」：解析 run_all 消息流；持久化到 data/daily-status.json（今天的数据重启可读回）
+        self.daily_status = DailyStatus(
+            daily_status_path(config_path, self.config),
+            config_provider=lambda: self.config,
+            on_error=lambda message: self.log(message, "task"),
+        )
         # uid -> (过期时间, 头像地址)，空地址表示这次没取到
         self._avatar_cache: dict[str, tuple[float, str]] = {}
         self._update_stop = threading.Event()
@@ -158,6 +170,12 @@ class WebApp:
             "last_error": "",
             "next_check_at": "",
         }
+        # 安装版一键更新：下载→SHA-256 校验→静默安装→退出并重启；源码模式 supported=False
+        self.quit_callback: Callable[[], None] | None = None
+        self.update_installer = UpdateInstaller(
+            log=lambda message: self.log(message, "update"),
+            quit_callback=self._quit_for_update,
+        )
         self._server: ThreadingHTTPServer | None = None
 
     def _ensure_password_hashed(self) -> None:
@@ -293,6 +311,8 @@ class WebApp:
                 self._set_next_update_check(retry_sec)
 
     def stop(self) -> None:
+        # 先唤醒正在等待人工 Geetest 的任务线程，避免退出时白等 180 秒
+        self.task_verification.cancel_all("Web 控制台正在停止")
         self._update_stop.set()
         self._update_wake.set()
         if self._update_thread and self._update_thread.is_alive():
@@ -312,13 +332,51 @@ class WebApp:
         with self.lock:
             config = self.config
         self.log("任务编排开始", "task")
-        run_tasks(
-            config,
-            str(self.config_path),
-            emit_component=lambda message, component: self.log(message, component),
-        )
-        self.log("任务编排完成", "task")
+        self.daily_status.begin_run(config)
+        try:
+            self._run_tasks_with_manual_challenge(config)
+        finally:
+            # 任务结束/异常中断时若还有 pending，立刻唤醒任务线程；今日任务标记 running=False 并落盘
+            self.task_verification.cancel_all("任务已结束")
+            self.daily_status.finish_run()
+            self.log("任务编排完成", "task")
         return []
+
+    def _run_tasks_with_manual_challenge(self, config: dict[str, Any]) -> None:
+        """执行 run_tasks 并接入人工验证 broker。
+
+        兼容旧签名的测试替身 / 外部 monkeypatch：若 ``run_tasks`` 不认识新增的
+        ``manual_challenge`` 关键字（且尚未产生任何消息），退回旧调用方式；
+        真实 ``run_tasks`` 始终带该关键字，人工验证链正常工作。
+        """
+
+        emitted = False
+
+        def emit(message: str, component: str = "task") -> None:
+            nonlocal emitted
+            emitted = True
+            self._emit_task_message(message, component)
+
+        try:
+            run_tasks(
+                config,
+                str(self.config_path),
+                emit_component=emit,
+                manual_challenge=self.task_verification.request_challenge,
+            )
+        except TypeError as exc:
+            if emitted or "manual_challenge" not in str(exc):
+                raise
+            run_tasks(config, str(self.config_path), emit_component=emit)
+
+    def _emit_task_message(self, message: str, component: str = "task") -> None:
+        """任务消息出口：先喂给「今日任务」解析器（失败只忽略该条、不影响任务），再写日志。"""
+
+        try:
+            self.daily_status.on_message(message, component)
+        except Exception:  # noqa: BLE001 - 解析失败不能影响任务执行
+            pass
+        self.log(message, component)
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -326,6 +384,8 @@ class WebApp:
             login_state = dict(self.login_state)
             shop_exchange = copy.deepcopy(self.config.get("shop_exchange", {}))
             update_snapshot = copy.deepcopy(self.update_state)
+        daily_tasks = self.daily_status.snapshot()
+        task_verification = self.task_verification.pending_snapshot()
         return {
             "scheduler": self.scheduler.status(),
             "exchange_scheduler": self.exchange_scheduler.status(),
@@ -333,6 +393,8 @@ class WebApp:
             "login": login_state,
             "logs": logs,
             "update": update_snapshot,
+            "daily_tasks": daily_tasks,
+            "task_verification": task_verification,
         }
 
     def get_config(self) -> dict[str, Any]:
@@ -887,6 +949,24 @@ class WebApp:
             "expires_at": int(time.time() + NOTE_CHALLENGE_TTL_SECONDS),
         }
 
+    # -----------------------------------------------------------------------
+    # 米游币 BBS 1034 人工 Geetest（HTTP 线程调用；pending 由任务线程的 broker 持有）
+    # -----------------------------------------------------------------------
+    def complete_task_verification(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """``POST /api/task-verification/complete``：提交人工完成的 Geetest 结果。
+
+        broker 会校验 pending → 调 ``verifyVerification`` 换 challenge → 唤醒任务线程自动重试；
+        失败/缺字段/过期时抛 ``ValueError``（HTTP 400），同时已唤醒任务线程（不会死等）。
+        """
+
+        result = self.task_verification.complete(payload)
+        return {"ok": True, "verified": bool(result.get("verified", True))}
+
+    def cancel_task_verification(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """``POST /api/task-verification/cancel``：取消 pending 并唤醒任务线程（幂等）。"""
+
+        return self.task_verification.cancel(payload)
+
     def shop_account_meta(self, account_index: int, game_biz: str = "") -> dict[str, Any]:
         account = self._account_by_index(account_index)
         cookie_before = str(account.get("cookie") or "")
@@ -1410,7 +1490,41 @@ class WebApp:
                 "check_interval_hours": int(cfg.get("check_interval_hours", 6) or 6),
             },
             "check": copy.deepcopy(check) if isinstance(check, dict) else None,
+            "install_supported": bool(self.update_installer.supported),
+            "install": self.update_installer.status(),
         }
+
+    def update_install_status(self) -> dict[str, Any]:
+        """``GET /api/update/install-status``：一键更新的下载/校验/安装状态。"""
+
+        return {"ok": True, **self.update_installer.status()}
+
+    def start_update_install(self, *, local: bool = True) -> dict[str, Any]:
+        """``POST /api/update/install``：仅本机安装版可调用；立即返回并后台开始。"""
+
+        if not local:
+            raise PermissionError("仅允许本机操作")
+        if not self.update_installer.supported:
+            raise UpdateInstallError("只有安装版支持一键更新；请前往 GitHub Release 下载安装包")
+        with self.lock:
+            check = copy.deepcopy(self.update_state.get("check"))
+        if not isinstance(check, dict):
+            raise ValueError("请先点击「检查更新」，确认有新版本后再一键更新")
+        latest = str(check.get("latest") or "")
+        self.log(f"准备一键更新到 v{latest}…", "update")
+        state = self.update_installer.start(check)
+        return {"ok": True, **state}
+
+    def _quit_for_update(self) -> None:
+        """一键更新：下载/校验/辅助脚本就绪后让出主程序（桌面壳退出窗口；浏览器模式结束服务进程）。"""
+
+        callback = self.quit_callback
+        if callable(callback):
+            self.log("一键更新：保存状态并退出应用以完成安装", "update")
+            callback()
+            return
+        self.log("一键更新：结束本地服务以完成安装", "update")
+        threading.Timer(0.8, lambda: os._exit(0)).start()
 
     def check_update(
         self,
@@ -1723,6 +1837,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/update/status":
                 self.send_json(self.app.update_status())
                 return
+            if path == "/api/update/install-status":
+                self.send_json(self.app.update_install_status())
+                return
             self.serve_static(path)
         except Exception as exc:
             self.send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -1762,6 +1879,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/daily-note/verification/complete":
                 self.send_json(self.app.complete_note_verification(payload))
                 return
+            if path == "/api/task-verification/complete":
+                self.send_json(self.app.complete_task_verification(payload))
+                return
+            if path == "/api/task-verification/cancel":
+                self.send_json(self.app.cancel_task_verification(payload))
+                return
             if path == "/api/device/import":
                 self.send_json({"ok": True, **self.app.import_device(str(payload.get("text") or ""))})
                 return
@@ -1792,6 +1915,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/update/apply":
                 result = self.app.update_apply(payload)
                 self.send_json({"ok": True, **result})
+                return
+            if path == "/api/update/install":
+                try:
+                    result = self.app.start_update_install(local=self._client_is_local())
+                except UpdateInstallBusy as exc:
+                    self.send_error_json(str(exc), HTTPStatus.CONFLICT)
+                    return
+                except UpdateInstallError as exc:
+                    self.send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                    return
+                self.send_json(result)
                 return
             if path == "/api/run":
                 self.app.log("收到手动执行请求", "web")

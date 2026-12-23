@@ -25,7 +25,15 @@ def run_tasks(
     only_games: list[str] | None = None,
     emit: EmitFn | None = None,
     emit_component: ComponentEmitFn | None = None,
+    manual_challenge: Callable[..., str] | None = None,
 ) -> list[str]:
+    """执行签到任务。
+
+    ``manual_challenge``（可选）：BBS 1034 人工验证回调，原样透传给 ``BbsTasks``；
+    Web 端传 ``TaskVerificationBroker.request_challenge``，CLI/旧调用方不传（默认 None），
+    保持「遇到 1034 只记失败跳过」的旧行为。
+    """
+
     output: list[str] = []
 
     def add(message: str, component: str = "task") -> None:
@@ -92,6 +100,7 @@ def run_tasks(
                     config,
                     account,
                     emit=(lambda message: add(message, "bbs")) if should_emit else None,
+                    manual_challenge=manual_challenge,
                 ).run(),
             )
 

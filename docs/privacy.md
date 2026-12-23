@@ -15,6 +15,7 @@
 | `config.yaml` | 账号列表（非敏感字段）、任务/设备/桌面设置等 | 否；仅 `config.example.yaml` 模板入库 |
 | `data/credentials.yaml` | Cookie、`stoken`、设备凭据、云游戏令牌等 | 否 |
 | `data/webview/` | WebView2 浏览器数据（登录/缓存） | 否 |
+| `data/daily-status.json` | 首页「今日任务」当日状态（账号名/角色、奖励、进度；不含 Cookie/token） | 否 |
 | `logs/` | 运行日志（可能含账号名、UID、接口信息） | 否 |
 | `desktop-state.json` | 窗口位置/大小等 | 否 |
 | `desktop-ipc.json` | 单实例 IPC 端口与随机令牌（仅本机回环） | 否 |
@@ -27,6 +28,7 @@
 
 - 登录、签到、便笺、云游戏、兑换等：只调用对应的官方游戏/社区接口，用你本机保存的凭据完成你主动发起的操作。
 - 检查更新：只向 GitHub 公开仓库发送 **GET** 请求读取最新 Release；失败时回退读取公开 Atom feed。请求不携带 Cookie、账号、日志、设备信息或本机文件。
+- 安装版一键更新：只有你点击「一键更新」后，才会向 GitHub Release 下载安装包和 `SHA256SUMS.txt` 到系统临时目录并校验 SHA-256；随后启动安装器覆盖安装并重启。下载去程不携带任何账号/日志/本机数据，更新完成后临时目录由辅助脚本清理；不会上传任何文件。
 - **没有** 遥测、崩溃上报、分析统计、自动上传日志、Git 推送或把本地文件发到 GitHub 的功能。
 
 ## 防止数据进入 GitHub 的守卫
@@ -48,7 +50,7 @@
 
 ## 更新与卸载时数据会怎样
 
-- **覆盖安装/升级（同目录）不会删除或覆盖已有账号数据**：安装包不包含 `config.yaml`、`data/`、`logs/`、`desktop-state.json`，升级只替换程序文件、文档与 `ex_m/`。本轮实测：覆盖安装前后 `config.yaml`、`data/credentials.yaml` 保持原时间戳；构建前也已确认安装包源目录没有任何运行数据。
+- **覆盖安装/升级（同目录，包括一键更新）不会删除或覆盖已有账号数据**：安装包不包含 `config.yaml`、`data/`、`logs/`、`desktop-state.json`，升级只替换程序文件、文档与 `ex_m/`。之前实测：覆盖安装前后 `config.yaml`、`data/credentials.yaml` 保持原时间戳；构建前也已确认安装包源目录没有任何运行数据。一键更新仅把安装包与校验文件放在系统临时目录（不含账号数据），辅助脚本完成后清理。
 - **卸载会删除** `config.yaml`、`data/`、`logs/`、`desktop-state.json`、`desktop-ipc.json` 与 `ex_m/`（见安装脚本 `[UninstallDelete]`）。卸载前如需保留，请先自行备份整个程序目录；注意备份文件不要放进 Git 仓库或发给他人。
 - 账号数据目前以本机用户配置文件形式明文保存（依赖 Windows 用户账户权限保护），请勿把程序目录、`data/` 或日志复制到公开仓库、网盘公开链接或聊天群；如需分享排错信息，请只截取脱敏后的片段。
 
@@ -64,8 +66,8 @@
 ## 当前审计记录（2026-12-24）
 
 - `git ls-files` 无 `config.yaml`、`data/`、`logs/`、`credentials*`、桌面状态文件；仅 `config.example.yaml` 模板。
-- 提交历史（含强推后的单提交链）无上述运行数据；`privacy_guard.py --history` 通过。
-- 公开 Release 仅有 `MoMoLauncher-Setup-12240.exe`、`SHA256SUMS.txt`；`dist/MoMoLauncher` 无运行数据。
-- 你的已安装版 `config.yaml` / `data/credentials.yaml` 位于 `%LOCALAPPDATA%\Programs\MoMoLauncher`，不在仓库目录中；核对只查看了文件是否存在与大小/时间，没有读取或输出内容。
+- 提交历史无上述运行数据；`privacy_guard.py --history` 通过。
+- 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`…），`dist/MoMoLauncher` 无运行数据。
+- 已安装版的 `config.yaml` / `data/credentials.yaml` 位于你选择的安装目录（默认 `%LOCALAPPDATA%\Programs\MoMoLauncher`，也可安装到 `D:\Softwares\MoMoLauncher`），不在仓库目录中；核对只查看文件是否存在与大小/时间，不读取或输出内容。
 
 如发现任何疑似泄漏或对守卫有疑问，请先不要推送/上传，人工确认后再继续。

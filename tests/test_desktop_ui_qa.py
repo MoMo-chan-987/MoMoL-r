@@ -145,12 +145,14 @@ class BrandAndFeatureTrimTests(unittest.TestCase):
             "ghcr_mirror",
             "notify_on_update",
             "/api/update/apply",
-            "一键更新",
             "ghcr.io",
         ):
             self.assertNotIn(needle, self.js, f"app.js 仍残留旧更新模式逻辑: {needle}")
-        for needle in ("updateGithubMirror", "updateGhcrMirror", "updateNotifyOnUpdate", "镜像", "一键更新", "GHCR"):
+        for needle in ("updateGithubMirror", "updateGhcrMirror", "updateNotifyOnUpdate", "镜像", "GHCR"):
             self.assertNotIn(needle, self.html)
+        # 12242 的安装版一键更新是全新安装能力，不再是旧的 git / GHCR / apply 流程
+        self.assertIn('id="updateBannerInstallBtn"', self.html)
+        self.assertIn('data-update-action="install"', self.html)
 
     def test_saved_config_drops_legacy_fields_and_keeps_desktop(self):
         collect = _block(self.js, "function collectConfig() {", "function collectAccountCloudGames(row)")
@@ -316,7 +318,10 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         self.assertIn('data-update-action="download"', self.html)
         self.assertIn("检测 GitHub Release 新版本并提示下载", self.html)
         self.assertNotIn("updateBannerTag", self.html)
-        self.assertNotIn("一键更新", self.html)
+        self.assertNotIn('data-update-action="apply"', self.html)
+        self.assertIn('id="updateBannerInstallBtn"', self.html)
+        self.assertIn('data-update-action="install"', self.html)
+        self.assertIn('id="updateBannerDownloadBtn"', self.html)
 
     def test_release_status_flow_and_download_helpers(self):
         u = self.update_js
@@ -353,6 +358,22 @@ class ReleaseUpdateUiTests(unittest.TestCase):
             "check_on_start",
             "check_interval_hours",
             "UPDATE_INTERVAL_OPTIONS",
+            "/api/update/install",
+            "/api/update/install-status",
+            "install_supported",
+            "checksum_url",
+            "updateInstallEligible",
+            'downloadUrl.toLowerCase().endsWith(".exe")',
+            "startUpdateInstall",
+            "pollUpdateInstallStatus",
+            "startUpdateInstallPolling",
+            "stopUpdateInstallPolling",
+            "updateInstallStatusHtml",
+            "updateInstallSummaryText",
+            "updateInstallExitPending",
+            "UPDATE_INSTALL_POLL_INTERVAL = 700",
+            "UPDATE_INSTALL_EXIT_MAX_FAILURES = 85",
+            "正在安装并重启…",
             "正在启动原神",  # 不应出现在更新块里 —— 见下方反向断言
         ):
             if needle == "正在启动原神":
@@ -363,9 +384,11 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         self.assertNotIn("mirror", u.lower())
         self.assertNotIn("ghcr", u.lower())
         self.assertNotIn("notify_on_update", u)
-        self.assertNotIn("restart", u.lower())
+        self.assertNotIn("/api/update/apply", u)
         self.assertIn("download_url", u)
         self.assertIn("check?.download_url", u)
+        self.assertIn("check?.checksum_url", u)
+        self.assertIn("state?.install_supported", u)
 
     def test_update_ui_shows_versions_notes_buttons_and_only_two_config_options(self):
         render = _block(self.update_js, "function renderUpdatePanel() {", "async function checkForUpdate(")
@@ -385,14 +408,20 @@ class ReleaseUpdateUiTests(unittest.TestCase):
             "自动检查更新",
             "check_on_start",
             "check_interval_hours",
-            "不会被自动替换",
+            "安装版可一键下载、校验、安装并自动重启",
+            "源码/非安装版可前往下载",
+            "一键更新到",
+            'data-update-action="install"',
+            "updateInstallEligible",
+            "updateInstallStatusHtml",
             "重新检查",
         ):
             self.assertIn(needle, render, f"更新面板缺少 {needle}")
         self.assertNotIn("updateGithubMirror", render)
         self.assertNotIn("updateGhcrMirror", render)
         self.assertNotIn("updateNotifyOnUpdate", render)
-        self.assertNotIn("一键更新", render)
+        self.assertNotIn("仅提示，不自动安装", render)
+        self.assertNotIn("不会被自动替换", render)
 
     def test_external_links_prefer_desktop_helper(self):
         self.assertIn("function openExternal(url)", self.js)
@@ -440,6 +469,256 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         for needle in (".update-latest", ".update-release", ".update-notes", ".update-release-actions"):
             self.assertIn(needle, self.css)
         self.assertIn("white-space: pre-wrap", self.css)
+
+    def test_install_update_button_progress_and_restart_tolerance(self):
+        u = self.update_js
+        for needle in (
+            'method: "POST"',
+            'body: JSON.stringify({})',
+            '/api/update/install-status',
+            "updateInstallEligible",
+            "state?.install_supported",
+            'downloadUrl.toLowerCase().endsWith(".exe")',
+            "check?.checksum_url",
+            "updateInstallStatusHtml",
+            "update-progress",
+            "formatInstallMegabytes",
+            "已下载",
+            "正在下载更新包",
+            "正在校验安装包",
+            "正在安装更新",
+            "正在安装并重启…",
+            "即将重启",
+            "校验中",
+            "安装中",
+            "一键更新未完成",
+            "可重试",
+            "一键更新失败：",
+            "updateInstallExitPending",
+            "UPDATE_INSTALL_EXIT_MAX_FAILURES = 85",
+            "UPDATE_INSTALL_POLL_INTERVAL = 700",
+            "updateInstallPollTimer",
+            "syncUpdateInstallPollingFromState",
+        ):
+            self.assertIn(needle, u, f"安装版一键更新逻辑缺少 {needle}")
+        self.assertIn("install_supported", u)
+        # 轮询失败只在下载/校验/安装期间视为“正在安装并重启…”，不写 error；HTTP 4xx 才报错
+        poll = _block(u, "async function pollUpdateInstallStatus() {", "function syncUpdateInstallPollingFromState() {")
+        self.assertIn("catch {", poll)
+        self.assertIn("updateInstallExitPending = true", poll)
+        self.assertIn("normalized.status === \"error\"", poll)
+        start = _block(u, "async function startUpdateInstall() {", "// 外部链接：桌面壳提供 pywebview.api.open_external")
+        self.assertIn("if (error?.status)", start)
+        self.assertIn("error?.status", start)
+        self.assertIn("startUpdateInstallPolling()", start)
+        # 非安装版 / 缺校验 / 非 exe 时 updateInstallEligible 为 false
+        eligible = _block(u, "function updateInstallEligible() {", "function extractUpdateInstall(")
+        self.assertIn("check?.has_update", eligible)
+        self.assertIn("check?.checksum_url", eligible)
+        self.assertIn('endsWith(".exe")', eligible)
+        # 顶部横幅双按钮与动态文案
+        banner = _block(u, "function updateReminderBanner() {", "function updateTopbarBadge() {")
+        self.assertIn("updateBannerInstallBtn", banner)
+        self.assertIn("updateBannerDownloadBtn", banner)
+        self.assertIn("一键更新到", banner)
+        self.assertIn("downloadBtn.classList.toggle(\"ghost\", installable)", banner)
+        render = _block(u, "function renderUpdatePanel() {", "async function checkForUpdate(")
+        self.assertIn("installBtnHtml", render)
+        self.assertIn("installHtml", render)
+        self.assertIn("一键更新到", render)
+        self.assertIn('hasUpdate && !installable ? "primary" : "ghost"', render)
+        self.assertIn('data-update-action="install"', render)
+        for needle in (".update-install", ".update-progress", ".update-install.is-error", "#updateBannerInstallBtn"):
+            self.assertIn(needle, self.css)
+
+
+class DailyTasksUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = (WEBUI / "index.html").read_text(encoding="utf-8")
+        cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
+        cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
+        cls.daily_js = _block(cls.js, "// 首页「今日任务」：读取 /api/status 的 daily_tasks", "// 实时便笺：原粹树脂 / 洞天财瓮")
+
+    def test_daily_tasks_container_is_sibling_inside_note_preview_panel(self):
+        panel = _block(self.html, "data-panel=\"note-preview\"", "data-panel=\"tasks\"")
+        self.assertIn('id="notePreview"', panel)
+        self.assertIn('id="dailyTasks"', panel)
+        self.assertLess(panel.index('id="notePreview"'), panel.index('id="dailyTasks"'))
+        self.assertIn('role="region"', panel)
+        self.assertIn('aria-label="今日任务"', panel)
+        self.assertIn('class="daily-tasks is-hidden"', panel)
+        # 在 #notePreview 容器之外，不会随它的加载/错误/空状态一起被替换或隐藏
+        preview_open = self.html.index('id="notePreview"')
+        preview_close = self.html.index("</div>", preview_open)
+        self.assertNotIn('id="dailyTasks"', self.html[preview_open:preview_close])
+        self.assertGreater(self.html.index('id="dailyTasks"'), preview_close)
+
+    def test_refresh_status_and_config_changes_render_daily_tasks(self):
+        refresh = _block(self.js, "async function refreshStatus() {", "function isEditingShopConfig()")
+        self.assertIn("status.daily_tasks", refresh)
+        self.assertIn("dailyTasksState =", refresh)
+        self.assertIn("renderDailyTasks();", refresh)
+        self.assertIn("handleTaskVerification(status.task_verification || null);", refresh)
+        config = _block(self.js, "function renderConfig() {", "function renderGames()")
+        self.assertIn("renderDailyTasks();", config)
+        save_modal = _block(self.js, "async function saveTaskModal() {", "function revealAccount(")
+        self.assertIn("renderDailyTasks();", save_modal)
+        self.assertIn("refreshStatus().catch", save_modal)
+        bind = _block(self.js, "function bindEvents() {", "bindEvents();\ninitPanelState();")
+        self.assertIn("[data-daily-tasks-run]", bind)
+        self.assertIn("runNow()", bind)
+        self.assertNotIn("runBtn.click", bind)
+
+    def test_daily_tasks_field_contract_rendering(self):
+        block = self.daily_js
+        for needle in (
+            "DAILY_TASK_GROUP_LABELS",
+            "DAILY_TASK_ITEM_LABELS",
+            "DAILY_TASK_BBS_ITEM_LABELS",
+            "DAILY_TASK_FORUM_LABELS",
+            "game?.games",
+            "entry?.items",
+            "item?.account",
+            "item?.role",
+            "item?.reward",
+            "item?.note",
+            "cloud?.games",
+            "bbs?.received",
+            "bbs?.can_get",
+            "bbs?.possible",
+            "bbs?.total",
+            "bbs?.forums",
+            "bbs?.items",
+            "bbs?.counts",
+            "bbs?.failures",
+            "dt.running",
+            "dt.ran",
+            "dt.updated_at",
+            "dt?.game?.configured",
+            "dt?.cloud?.configured",
+            "dt?.bbs?.configured",
+            "今日尚未执行",
+            "今日已执行",
+            "执行中",
+            "签到成功",
+            "已签到",
+            "待验证",
+            "已跳过",
+            "待执行",
+            "失败项",
+            "社区签到明细",
+            "今日米游币进度",
+            "已得",
+            "还可获得",
+            "预计总共",
+            "当前总计",
+            "更新于",
+            "data-daily-tasks-run",
+            "aria-label=\"立即执行今日任务\"",
+            "aria-label=\"今日已得米游币进度\"",
+            "aria-valuenow",
+            "aria-live=\"polite\"",
+        ):
+            self.assertIn(needle, block, f"今日任务渲染缺少 {needle}")
+        # 未启用任务时整块隐藏，不显示空白大块
+        self.assertIn("if (!dt || !anyConfigured)", block)
+        self.assertIn('host.classList.add("is-hidden")', block)
+        self.assertIn('host.classList.remove("is-hidden")', block)
+        # 渲染不依赖便笺加载/错误状态
+        render = block[block.index("function renderDailyTasks("):]
+        for needle in ("noteData", "noteLoading", "noteError"):
+            self.assertNotIn(needle, render)
+        # 游戏可选 note 字段（未找到角色/请求异常）也展示
+        self.assertIn("gameNote", block)
+        self.assertIn("daily-game-note", block)
+
+    def test_daily_tasks_css_and_run_button_style(self):
+        for needle in (
+            "#dailyTasks",
+            ".daily-tasks-head",
+            ".daily-tasks-body",
+            ".daily-task-state.is-running",
+            ".daily-status.is-ok",
+            ".daily-status.is-error",
+            ".daily-bar-fill",
+            ".daily-failures",
+            ".daily-bbs-progress",
+            ".daily-tasks-run",
+            "#dailyTasks button:focus-visible",
+        ):
+            self.assertIn(needle, self.css)
+
+
+class TaskVerificationUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
+        cls.verify_js = _block(cls.js, "// BBS 社区任务 1034：轮询发现待人工验证", "async function sendCaptchaLogin(")
+
+    def test_status_poll_reads_pending_and_auto_pops_geetest(self):
+        refresh = _block(self.js, "async function refreshStatus() {", "function isEditingShopConfig()")
+        self.assertIn("handleTaskVerification(status.task_verification || null)", refresh)
+        block = self.verify_js
+        for needle in (
+            "taskVerificationConflict",
+            'document.querySelector(".modal-overlay")',
+            'document.getElementById("authOverlay")',
+            "noteVerifying",
+            "noteLoading",
+            "loadScriptOnce(\"https://static.geetest.com/static/js/gt.0.4.9.js\")",
+            "loadScriptOnce(\"https://static.geetest.com/v4/gt4.js\")",
+            "showGeetestDialog(pending?.captcha",
+            'title: "米游社安全验证"',
+            "pending?.account",
+            "pending?.scene",
+            "pending?.message",
+            "taskVerificationHandling",
+            "taskVerificationSkippedId",
+            "if (taskVerificationConflict()) return;",
+            "startTaskVerification(pending)",
+        ):
+            self.assertIn(needle, block, f"任务验证自动弹窗缺少 {needle}")
+        # 任何视图都能弹：start 没有被 activeView !== NOTE_VIEW 限制（仅便笺加载冲突时让路）
+        conflict = _block(block, "function taskVerificationConflict() {", "async function postTaskVerificationCancel(")
+        self.assertNotIn("activeView !== NOTE_VIEW", conflict)
+        self.assertIn("activeView === NOTE_VIEW && noteLoading", conflict)
+
+    def test_complete_cancel_failure_and_guard_contract(self):
+        block = self.verify_js
+        for needle in (
+            'api("/api/task-verification/complete", {',
+            "JSON.stringify({ id, ...validate })",
+            'api("/api/task-verification/cancel", {',
+            "JSON.stringify({ id })",
+            "安全验证通过，正在重试任务…",
+            "已取消安全验证，本次将跳过",
+            "安全验证失败：",
+            "postTaskVerificationCancel(id)",
+            "refreshStatus().catch(() => {})",
+            "/取消/.test(String(dialogError?.message || \"\"))",
+            "if (consume) taskVerificationSkippedId = id;",
+            "taskVerificationSkippedId === id",
+        ):
+            self.assertIn(needle, block, f"任务验证完成/取消契约缺少 {needle}")
+        # 取消/失败后同一 id 不重复弹，直到后端 pending 清掉/换新 id
+        handle = block[block.index("function handleTaskVerification(rawPending) {"):]
+        self.assertIn("taskVerificationSkippedId && (!pending || id !== taskVerificationSkippedId)", handle)
+        self.assertIn("taskVerificationSkippedId = \"\"", handle)
+        self.assertIn("taskVerificationSkippedId === id", handle)
+
+    def test_note_and_login_geetest_paths_are_preserved(self):
+        for needle in (
+            "function startNoteVerification(accountName, error)",
+            "async function completeAigisChallenge(rawAigis)",
+            "function showGeetestDialog(data, options = {})",
+            'api("/api/daily-note/verification/start"',
+            'api("/api/daily-note/verification/complete"',
+            "await completeAigisChallenge(error.aigis)",
+            "await showGeetestDialog(started.captcha",
+            "await showGeetestDialog(data, { aigis })",
+        ):
+            self.assertIn(needle, self.js, f"既有 Geetest 路径被破坏: {needle}")
 
 
 class PreviewRegressionStaticTests(unittest.TestCase):

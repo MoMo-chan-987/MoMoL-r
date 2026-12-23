@@ -1,6 +1,6 @@
 # MoMoLauncher 桌面版说明
 
-> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12240`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。
+> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12241`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。
 
 ## 1. 它是什么
 
@@ -9,10 +9,12 @@ MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立
 - WebView2 原生窗口（不是浏览器标签页），保留现有的浅色 Web UI；
 - 托盘图标、单实例唤醒、窗口大小/位置记忆、关闭行为选择、可选开机自启；
 - 顶部「启动【数据删除】」按钮与「桌面设置」面板，内置 Ex_M 启动器；
-- 基于公开 GitHub Release 的版本检查（只提示并打开下载页，不自动安装）；
+- 首页便笺预览内的「今日任务」：展示已配置的游戏签到奖励、云游戏签到、【数据删除】进度与版块社区签到等当日状态；
+- 【数据删除】社区任务遇到 `1034` 时自动弹出 Geetest 人工验证，通过后重试原请求（大别野/【数据删除】社区签到、看帖、点赞、分享）；
+- 安装版一键更新：检查公开 GitHub Release → 下载安装包与 `SHA256SUMS.txt` → SHA-256 校验 → 静默覆盖安装 → 自动重启；源码/非安装版仍可前往下载页手动更新；
 - 自包含的 PyInstaller onedir 构建与 Inno Setup 安装包。
 
-已从本桌面版移除的功能：国际服（【数据删除】）、【数据删除】、【数据删除】、【数据删除】、【数据删除】、全部推送渠道（含 QQ/OneBot/QQ 官方机器人等）、旧版 Git/GHCR/Docker 自更新与镜像加速。完整的移除清单见 §9。
+已从本桌面版移除的功能：国际服（【数据删除】）、【数据删除】、【数据删除】、【数据删除】、【数据删除】、全部推送渠道（含 QQ/OneBot/QQ 官方机器人等）、验证码自动识别（打码渠道；人工 Geetest 保留）、旧版 Git/GHCR/Docker 自更新与镜像加速。完整的移除清单见 §9。
 
 ## 2. 运行模式与入口
 
@@ -125,6 +127,7 @@ main.py
 | `config.yaml` | 普通配置（首次启动不存在时自动创建空白配置） |
 | `data/credentials.yaml` | 账号 Cookie/stoken/mid 等敏感凭据（明文 YAML，不要分享） |
 | `data/webview/` | WebView2 的用户数据目录 |
+| `data/daily-status.json` | 首页「今日任务」的当日解析结果（账号名/角色昵称、奖励文本、【数据删除】进度、版块签到状态；不含 Cookie/token，最多保留最近两天） |
 | `logs/momolauncher.log` | Web/任务/便笺/桌面日志（`WebApp.log` 写入） |
 | `logs/desktop.log` | 后端尚未就绪时的桌面兜底日志 |
 | `logs/desktop-error.log` | 桌面窗口启动失败的异常信息 |
@@ -153,7 +156,7 @@ main.py
 {
   "local": true,
   "desktop_mode": true,
-  "version": "12240",
+  "version": "12241",
   "repo": "MoMo-chan-987/MoMoL-r",
   "release_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases",
   "close_behavior": "minimize_to_taskbar",
@@ -211,7 +214,12 @@ main.py
 
 后端读取 Windows `tasklist /FO CSV /NH`，仅匹配游戏进程映像名（不区分大小写）；无匹配或检测失败返回 `{"running": false, "processes": []}`。`running=true` 时，桌面窗口前端调用 `window.pywebview.api.minimize_window()` → 桌面壳 `DesktopApp.minimize_after_game_start()` → 最小化到任务栏并记录「检测到【数据删除】进程已启动，自动最小化窗口到任务栏」。桌面壳通过 pywebview 的 JS API 暴露 `minimize_window`；浏览器控制台没有该 API，因此不轮询也不最小化。检测轮询最多 180 秒；再次点击启动会重置轮询。
 
-### 4.5 权限与鉴权边界
+### 4.5 今日任务与社区任务人工验证
+
+- **今日任务**：`WebApp.run_all()` 在任务执行期间把 `emit_component` 消息交给 `service/daily_status.py` 解析，并在开始/结束（含异常）时落盘到 `data/daily-status.json`。`GET /api/status` 的 `daily_tasks` 结构包含 `date/ran/running/updated_at`、`game.games[]`（角色级 `items[]` 含状态与奖励）、`cloud.games[]`、`bbs`（`received/can_get/possible/total`、`forums[]` 版块签到状态、`items[]`、`counts`、`failures`）；未启用任务 `configured=false`，未运行 `ran=false`。只解析任务现有消息，解析失败不影响任务；该文件不含凭证，位于 `data/`（已被 .gitignore 排除）。
+- **社区任务 1034 人工 Geetest**：`service/task_verification.py::TaskVerificationBroker` 在 BBS 请求（社区签到/看帖/点赞/分享）首次返回 `1034` 时调用 `core/verification.py::create_bbs_verification` 获取公开 Geetest 参数，创建 pending（`/api/status` 的 `task_verification`：`id/account/scene/message/captcha/expires_at`，无 pending 为 `null`），任务线程最多等待 180 秒。前端看到 pending 后在任意视图自动弹出现有 `showGeetestDialog`（v3/v4）；用户完成后 `POST /api/task-verification/complete`（body `{id,...validate}`）→ 后端 `verify_bbs_verification` 换 `challenge` → 原请求携带 `x-rpc-challenge` 重试一次；取消/失败/超时调用或触发 `POST /api/task-verification/cancel`，唤醒任务线程并记失败后继续。仅一次重试，不自动打码、不循环；便笺人工验证与登录 AIGIS 链路不变。
+
+### 4.6 权限与鉴权边界
 
 - 本机回环（桌面窗口、本机浏览器）无需 Web 密码，可直接读取桌面信息、保存桌面设置、启动游戏。
 - 监听外网（`web.host` 非回环）时，`/api/*` 仍先要求 Web 会话登录；但即使已登录，`POST /api/desktop/settings` 和 `POST /api/desktop/launch-game` 对非回环客户端也返回 403；`GET /api/desktop/info` 登录后可读，但 `local=false`，前端据此禁用按钮/输入。
@@ -238,15 +246,21 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 **启动参数**：等价于在 `ex_m/Release` 目录直接运行 `loader.release.exe`（无参数、独立进程）；应用不向它传游戏路径参数，路径由 Ex_M 读取自身 `config` 的 `gamepath` 决定。
 
-## 6. 更新机制（公开 Release，只提示不自动安装）
+## 6. 更新机制（Release 检查 + 安装版一键更新）
 
-- 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。
-- 版本取 `momolauncher.__version__`（当前 `12240`），采用日期式编号「月日 + 当日修订序号」：`12240`、`12241`…（`tag_name` 为 `v12240`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页。
-- Web 界面（更新面板/顶部徽标/横幅）显示当前版本、最新版本、Release 名称、发布时间、更新说明与「前往下载」；下载/外部链接通过 `window.pywebview.api.open_external`（桌面窗口）或新标签页（浏览器）打开。`GET /api/update/status` 返回 `local`（version/mode/repo）、`status`、`message`、`last_error`、`next_check_at`、`config`（check_on_start/check_interval_hours）与 `check`（has_update/current/latest/release_name/published_at/html_url/release_url/download_url/notes/published 等）；`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 不再安装，只返回 `manual: true` 与 `release_url`/`download_url`/提示。
-- 启动时若 `update.check_on_start=true` 会做一次静默检查，之后按 `check_interval_hours`（默认 6）后台检查；仅记录/展示，不推送、不下载、不自动重启。`update` 配置只保留 `check_on_start` 与 `check_interval_hours`，旧的 `github_mirror`/`ghcr_mirror`/`notify_on_update` 等已移除。
+- 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`（此时没有资产列表与 `checksum_url`，只能手动下载）。
+- 版本取 `momolauncher.__version__`（当前 `12241`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12241`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
+- `GET /api/update/status` 返回 `local`、`status`、`message`、`last_error`、`next_check_at`、`config`、`check`（含 `has_update/current/latest/release_name/published_at/html_url/release_url/download_url/checksum_url/notes/published`）、`install_supported` 与 `install`（`status/latest/progress/downloaded/total/message/error`，字节单位）。`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 仍是只读的手动下载指引。
+- **安装版一键更新**（`install_supported=true` 当且仅当冻结版且 exe 目录有 `unins000.exe`；源码/非安装版为 false）：前端仅在 `has_update && install_supported && download_url` 为 `.exe 且 checksum_url 非空时显示「一键更新到 v…」，并保留「前往下载」。
+  1. `POST /api/update/install`（body `{}`，**仅本机回环可调用**）读取最近一次 `check`，立即返回 `{ok:true,...install}` 并后台执行；已有更新进行中返回 409，无新版本/非安装版/缺校验/地址不合法返回 400；`GET /api/update/install-status` 供约 700ms 轮询。
+  2. 只允许 `https://github.com` 及 GitHub 资产重定向域名（`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`github-releases.githubusercontent.com`）；先下载 `SHA256SUMS.txt`，再流式下载 `MoMoLauncher-Setup-<版本>.exe`（≤300MB），要求文件名校验值存在且 SHA-256 完全匹配；任一步失败都不执行安装包。
+  3. 校验通过后，在系统临时目录生成 `run_update.ps1`（含安装包、日志、当前安装目录与 exe 路径的固定值），用 `System.Diagnostics.ProcessStartInfo` + `UseShellExecute=false` 在安装包退出后直接启动 Inno 安装器（避免未签名安装包的「打开文件 - 安全警告」弹窗卡住），参数为 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="<当前 exe 目录>" /LOG="<临时日志>"`，等待最长 5 分钟。
+  4. 辅助脚本等待 2 秒让主程序退出；安装完成后启动 `<当前 exe 目录>\MoMoLauncher.exe` 并清理临时目录；失败时写 `install.log`、弹窗提示手动下载，并尽量启动旧版。桌面壳通过 `WebApp.quit_callback = DesktopApp._quit_for_update` 正常销毁窗口并退出（不走“关闭=最小化”）；浏览器模式（安装版 exe `serve`）无桌面回调时以 `os._exit(0)` 结束服务进程。
+  5. 一键更新**只下载安装包与校验文件，不发送账号数据**；安装器不包含 `config.yaml`/`data/`/`logs/`，覆盖安装保留本机数据；更新包未做代码签名验证（仅 SHA-256 完整性校验），只从固定 GitHub 仓库读取地址。
+- 发现新版本时：安装版可点「一键更新」，也可手动打开 Release 下载覆盖安装；源码/非安装版/Atom 回退/缺少 `SHA256SUMS.txt` 时只能手动下载。**`12240 → 12241` 是首次带一键更新的版本，12240 不含此功能，必须手动安装一次 12241；从 12241 起后续版本可一键更新。**
+- 启动时若 `update.check_on_start=true` 会做一次静默检查，之后按 `check_interval_hours`（默认 6）后台检查；自动检查只读发布信息，不下载、不安装、不重启，也不会在未点击按钮时启动安装器。`update` 配置只保留 `check_on_start` 与 `check_interval_hours`。
 - 命令行：`MoMoLauncher.exe update`（或源码 `uv run python main.py update`）打印当前版本、最新版本与 Release/下载地址；`update --check` 只检查。没有 `--mirror`/`--ghcr-mirror`/`--force` 等旧选项。
-- 发现新版本后：先备份 `config.yaml`、`data/` 等；从 Release 下载新安装包，运行安装程序覆盖安装（默认会沿用原安装目录），再启动新版本。旧版本不会自动下载或安装任何文件。
-- 检查失败（断网、代理、GitHub 403/429 限流、仓库尚无 Release、接口返回异常）会在界面/CLI 显示中文错误；可稍后重试，或直接打开 `https://github.com/MoMo-chan-987/MoMoL-r/releases` 手动查看。
+- 检查失败（断网、代理、GitHub 403/429 限流、仓库尚无 Release、接口返回异常）会在界面/CLI 显示中文错误；可稍后重试，或直接打开 `https://github.com/MoMo-chan-987/MoMoL-r/releases` 手动查看。历史 Release 会保留（`v12240`、`v12241`…），不会被后续版本覆盖或删除。
 
 ## 7. 构建、安装包与发布
 
@@ -273,7 +287,7 @@ uv run python packaging/build_windows.py --skip-exe
 2. 将本地 `ex_m/Release` 复制到 `dist/MoMoLauncher/ex_m/Release`（缺失会报错退出）。
 3. 编译 `installer/MoMoLauncher.iss`，生成 `release/MoMoLauncher-Setup-<version>.exe`，并写 `release/SHA256SUMS.txt`（对 `release/*.exe` 逐个计算 SHA-256）。
 
-构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12240.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
+构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12241.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
 
 ### 7.3 Inno Setup 安装包
 
@@ -288,18 +302,19 @@ uv run python packaging/build_windows.py --skip-exe
 
 ### 7.4 发布流程（当前为手动）
 
-1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12240`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
+1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12241`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
 2. 运行测试（§7.1）并清理/确认不提交 `ex_m/`、`config.yaml`、`data/`、`logs/`、`release/` 等；
 3. 执行 `uv run python packaging/build_windows.py`，核对 `release/MoMoLauncher-Setup-<version>.exe` 与 `release/SHA256SUMS.txt`；
-4. 提交版本改动，创建并推送 tag（例如 `v12240`）；在 GitHub 上创建对应公开 Release，上传安装包与 `SHA256SUMS.txt`，填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；
-5. 应用内更新检查读取 `/releases/latest`；发布后打开「版本更新」面板或运行 `update --check` 验证。旧的 Docker/GHCR/GitHub Actions 部署与自更新不参与本桌面版的发布链路。
+4. 提交版本改动，创建并推送 tag（例如 `v12241`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
+5. 应用内更新检查读取 `/releases/latest`；发布后打开「版本更新」面板或运行 `update --check` 验证。安装版从 `12241` 起可在面板点「一键更新」；首个 `12240 → 12241` 需手动覆盖安装；
+6. 发布前运行 `privacy_guard.py --release`；上传后核对公开资产只含安装包与 `SHA256SUMS.txt`、哈希一致。旧的 Docker/GHCR/GitHub Actions 部署与自更新不参与本桌面版的发布链路。
 
 ## 8. 安全与隐私边界
 
 - **本机工具**：桌面后端只绑定 `127.0.0.1`；桌面写 API（保存设置、启动游戏）只接受回环客户端，非回环请求 403。`serve` 若监听外网必须设置 Web 密码，且桌面写 API 对外网登录用户仍不可用；不要把回环端口转发到公网。
 - **无遥测**：本项目不设服务器、不上传账号/日志/设备信息到作者；唯一的外部请求是【数据删除】/【数据删除】官方接口、GitHub Releases 更新检查、Web 端 Geetest（`static.geetest.com`）与用户在浏览器中打开的外部链接。Ex_M 的联网行为由该第三方程序自身决定，请自行评估。
 - **本地明文数据**：`config.yaml`、`data/credentials.yaml`、`logs/`、`desktop-state.json` 等都是本地明文/普通文件；请限制 Windows 账户访问、不要把程序目录放在共享位置。发布 issue/日志前脱敏账号名、UID、昵称、Cookie、stoken、device_fp 等。
-- **公开仓库与公开 Release**：仓库只包含源码、文档与构建脚本，不包含 `ex_m/`、真实配置/凭证或用户数据；Release 的安装包会附带 Ex_M（第三方未签名）。下载时请核对 `SHA256SUMS.txt`（`certutil -hashfile MoMoLauncher-Setup-12240.exe SHA256` 或 PowerShell `Get-FileHash`）；只从本项目公开 Release 获取。
+- **公开仓库与公开 Release**：仓库只包含源码、文档与构建脚本，不包含 `ex_m/`、真实配置/凭证或用户数据；Release 的安装包会附带 Ex_M（第三方未签名）。下载时请核对 `SHA256SUMS.txt`（`certutil -hashfile MoMoLauncher-Setup-12241.exe SHA256` 或 PowerShell `Get-FileHash`）；只从本项目公开 Release 获取。
 - **外部链接**：桌面窗口只通过 `open_external` 把 `http(s)` 链接交给系统浏览器；不会在桌面 WebView 中打开任意网页。更新检查只读取公开 Release API，不执行 Release 中的任何脚本。
 - **账号风险**：自动化签到、验证码/风控与「启动【数据删除】」涉及第三方程序，使用风险自担；本项目不承诺绕过【数据删除】风控。Ex_M 仅随安装包提供，不从源码仓库获取。
 
@@ -312,9 +327,9 @@ uv run python packaging/build_windows.py --skip-exe
 | 数据位置 | 程序目录旁（便携）；首次全新空白，不复制旧项目配置/凭证/日志 |
 | 保留游戏 | 国服【数据删除】、【数据删除】、【数据删除】；云游戏：【数据删除】、【数据删除】；BBS 保留【数据删除】、大别野、【数据删除】、【数据删除】、【数据删除】 |
 | 移除内容 | 国际服 【数据删除】；【数据删除】、【数据删除】、【数据删除】、【数据删除】；全部推送/QQ/OneBot；旧 Git/GHCR/Docker 自更新与镜像；旧上游 Docker/GitHub Actions 部署不再是本桌面版安装方式 |
-| 新增桌面能力 | 关闭行为、托盘、单实例、窗口记忆、开机自启（安装版）、桌面设置、启动【数据删除】（Ex_M）、首页便笺预览（见 daily-note） |
-| 更新 | 公开 Release 检查、提示下载页、手动安装；`update` CLI 只读；无自动安装 |
-| 验证码 | 自动识别（打码狗/自定义接口）已移除；Web 人工 Geetest 仍保留（便笺 `1034` 与登录 AIGIS；说明见 daily-note） |
+| 新增桌面能力 | 关闭行为、托盘、单实例、窗口记忆、开机自启（安装版）、桌面设置、启动【数据删除】（Ex_M，启动后自动最小化）、首页便笺预览与「今日任务」、紫藤/雾粉主题；见 §4.5 与 daily-note |
+| 更新 | 公开 Release 检查；历史 Release 保留；安装版（12241+）支持下载+SHA-256 校验+静默安装+自动重启的一键更新；源码/非安装版仍手动下载；`update` CLI 只读 |
+| 验证码 | 自动识别（打码狗/自定义接口）已移除；Web 人工 Geetest 保留并扩展到【数据删除】社区任务 `1034`（自动弹窗、通过后重试一次）；便笺 `1034` 与登录 AIGIS 人工链路保留 |
 
 ## 10. 已知限制
 
@@ -323,8 +338,9 @@ uv run python packaging/build_windows.py --skip-exe
 - 托盘依赖 Windows 通知区域；图标可能被折叠到溢出面板。托盘创建失败时只记录日志；`--autostart` 下会退化显示主窗口。
 - `gamepath` 以 Ex_M 读取的值为准；路径必须是本机存在的 `.exe`。修改只在保存时写入 Ex_M `config`；不校验该 exe 是否真是【数据删除】、不保证与 Ex_M 版本兼容。
 - Ex_M 是第三方程序：源码仓库不含、行为/更新/兼容性不由本项目保证；缺失或被删除时启动按钮禁用。
-- 更新检查依赖 GitHub API 可达与仓库已有公开 Release；不检查 prerelease/draft，不自动下载；网络/API 失败只提示。
-- 仅提供「当前版本/最新版本」的 Release 级提示，不做增量更新、签名校验或自动回滚；覆盖安装前请自行备份数据。
+- 更新检查依赖 GitHub API 可达与仓库已有公开 Release；不检查 prerelease/draft。一键更新仅在安装版且 Release 同时提供安装包与 `SHA256SUMS.txt` 时可用；GitHub API 限流回退 Atom 时没有 `checksum_url`，只能手动下载。自动检查本身不下载/不安装，需用户点击「一键更新」。
+- 一键更新做整包覆盖、不做增量更新、代码签名验证或自动回滚（仅校验 SHA-256 完整性）；首次 `12240 → 12241` 需手动安装；如一键更新失败，辅助脚本会提示手动下载并尽量重启旧版，覆盖安装前仍建议备份 `config.yaml`/`data/`。
+- 【数据删除】社区任务人工 Geetest 依赖 `static.geetest.com` 脚本可达；取消/180 秒超时/验证失败会把该项记为失败并继续其余任务；每次 1034 只人工重试一次，不自动打码、不循环。游戏内签到/游戏社区签到的 1034 仍按失败跳过处理。
 - 首次启动/卸载的行为与数据位置见 §3.6、§7.3。`desktop-state.json` 只保存窗口几何，可删除以重置窗口位置；`config.yaml`/`data/` 保存账号与设置，不要随意删除。
 
 ## 11. 排错
