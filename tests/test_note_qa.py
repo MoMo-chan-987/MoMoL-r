@@ -829,19 +829,23 @@ class FrontendStaticContractTests(unittest.TestCase):
         cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
         cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
         cls.note_js = cls.js[cls.js.index("const NOTE_VIEW"):cls.js.index("function bindNoteEvents")]
-        cls.note_html = cls.html[cls.html.index('data-view-panel="note"'):]
+        note_start = cls.html.index('data-view-panel="note"')
+        cls.note_html = cls.html[note_start:cls.html.index('data-view-panel="shop"', note_start)]
 
     def test_three_tabs_in_order_with_aria_wiring(self):
-        self.assertEqual(self.html.count('data-view="'), 3)
-        self.assertEqual(self.html.count('role="tab"'), 3)
-        positions = [self.html.index(f'data-view="{name}"') for name in ("dashboard", "shop", "note")]
-        self.assertEqual(positions, sorted(positions), "标签顺序应为 签到 → 兑换 → 便笺")
-        self.assertIn('id="viewTabNote"', self.html)
-        self.assertIn('aria-controls="viewPanelNote"', self.html)
+        rail = self.html[self.html.index('<nav class="rail-nav"'):self.html.index("</nav>", self.html.index('<nav class="rail-nav"'))]
+        positions = [rail.index(f'data-view="{name}"') for name in ("home", "note", "dashboard", "shop", "settings")]
+        self.assertEqual(positions, sorted(positions), "图标轨顺序应为 启动 → 便笺 → 签到 → 兑换 → 设置")
+        for name in ("home", "note", "dashboard", "shop", "settings"):
+            self.assertEqual(rail.count(f'data-view="{name}"'), 1)
+        self.assertEqual(rail.count("data-tip="), 5)
+        self.assertEqual(rail.count('class="rail-item"'), 5)
+        self.assertNotIn('role="tab"', rail)
+        # 新壳层中便笺仍在统一的 view 状态机里；旧的顶部三标签滑条已移除。
+        self.assertNotIn("view-switch", self.html)
         self.assertIn('id="viewPanelNote"', self.html)
-        self.assertIn('aria-labelledby="viewTabNote"', self.html)
+        self.assertIn('data-view-panel="note"', self.html)
         self.assertIn('id="noteRefreshBtn"', self.html)
-        self.assertIn('data-view-actions="note"', self.html)
         self.assertIn('aria-controls="noteContent"', self.html)
 
     def test_slider_covers_three_tabs_and_mobile_note_action(self):

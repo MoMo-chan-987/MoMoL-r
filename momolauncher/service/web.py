@@ -44,8 +44,10 @@ from ..core.config import (
     normalize_config,
     parse_bool,
     preserve_account_cloud_tokens,
+    preserve_official_settings,
     preserve_shop_plan_runtime,
     save_config,
+    validate_official_background,
     validate_unique_account_uids,
 )
 from ..core.http import ApiClient
@@ -61,6 +63,7 @@ from ..tasks.shop_exchange import BJT, ShopExchange
 from .daily_status import DailyStatus, daily_status_path
 from .daily_note import query_daily_notes
 from .exchange_scheduler import ExchangeScheduler
+from .official_content import OfficialContent
 from .runner import run_tasks
 from .scheduler import DailyScheduler
 from .task_verification import TaskVerificationBroker
@@ -114,6 +117,12 @@ class WebApp:
         self._qr_refresh = threading.Event()
         self._login_cancel = threading.Event()
         self._login_generation = 0
+        # 官方内容（仅原神）：配置通过 self._config_snapshot() 在 self.lock 下实时读取
+        self.official = OfficialContent(
+            config_path,
+            self._config_snapshot,
+            log=lambda message: self.log(message, "official"),
+        )
         self.scheduler = DailyScheduler(self.config, self.run_all, lambda message: self.log(message, "scheduler"))
         self.exchange_scheduler = ExchangeScheduler(
             self.config,
@@ -238,6 +247,10 @@ class WebApp:
             self._update_thread.join(timeout=2)
         self.scheduler.stop()
         self.exchange_scheduler.stop()
+        try:
+            self.official.close()
+        except Exception:  # noqa: BLE001 - 退出清理失败不影响停止流程
+            pass
 
     def log(self, message: str, component: str = "web") -> None:
         line = format_line(message, component)
@@ -325,6 +338,11 @@ class WebApp:
                 cloud.pop("tokens", None)
         return payload
 
+    def _config_snapshot(self) -> dict[str, Any]:
+        """当前配置的深拷贝（在 self.lock 下），供官方内容服务读取实时配置。"""
+        with self.lock:
+            return copy.deepcopy(self.config)
+
     def set_config(self, payload: dict[str, Any]) -> None:
         if not isinstance(payload, dict):
             raise ValueError("配置必须是 JSON 对象")
@@ -340,6 +358,8 @@ class WebApp:
             # 桌面设置只通过 /api/desktop/settings 修改：普通配置保存一律沿用服务端当前值，
             # 避免页面拿着旧快照把刚保存的关闭行为 / 游戏路径覆盖回去
             payload["desktop"] = copy.deepcopy(old_config.get("desktop") or {})
+            # 官方内容设置只通过 /api/official/settings 修改：普通配置保存同样沿用服务端当前值
+            preserve_official_settings(old_config, payload)
             normalize_config(payload)
             bind_shop_plan_accounts(payload)
             self._guard_running_plans(old_config, payload)
@@ -506,6 +526,67 @@ class WebApp:
             view = devicelib.device_view(self.config["device"])
         self.log(f"已重新生成虚拟设备: {view['name']}", "device")
         return {"device": view}
+
+    # -----------------------------------------------------------------------
+    # 官方内容（仅原神）：feed / 媒体 / 设置 / 刷新 / 清缓存
+    # -----------------------------------------------------------------------
+    def official_feed(self) -> dict[str, Any]:
+        """``GET /api/official/feed``：公开 feed（不含原始 CDN 地址）；失败回退 stale/unavailable。"""
+        return self.official.feed()
+
+    def refresh_official_feed(self) -> dict[str, Any]:
+        """``POST /api/official/refresh``：绕过 TTL 强制刷新；失败保留旧缓存（stale）。"""
+        return self.official.refresh()
+
+    def official_media(self, media_id: str) -> tuple[bytes, str] | None:
+        """``GET /api/official/media/<media_id>``：按需读取/下载图片；不可用返回 None（404）。"""
+        return self.official.get_media(media_id)
+
+    def clear_official_cache(self) -> dict[str, Any]:
+        """``POST /api/official/cache/clear``：删除官方内容缓存目录，不修改 official 配置。"""
+        self.official.clear_cache()
+        self.log("cache cleared: 官方内容缓存已清空", "official")
+        return {"ok": True}
+
+    def update_official_settings(self, payload: dict[str, Any], *, local: bool = True) -> dict[str, Any]:
+        """``POST /api/official/settings``：仅回环可调用；只接受 enabled / background。
+
+        enabled 用 parse_bool 解析（true/false、\"0\"/\"off\" 等）；background 严格校验为
+        ``auto`` 或 ``[A-Za-z0-9_-]{1,64}``，非法值抛 ValueError（路由转 400，不静默回退）。
+        普通 ``/api/config`` 保存不会修改 official，只有这里能改。保存后返回 feed 并附带
+        ``official`` 当前值；禁用时 feed 不读缓存也不联网。
+        """
+
+        if not local:
+            raise PermissionError("仅允许本机操作")
+        if not isinstance(payload, dict):
+            raise ValueError("设置数据必须是 JSON 对象")
+        with self.lock:
+            current = self.config.get("official")
+            if not isinstance(current, dict):
+                current = {}
+            enabled = parse_bool(current.get("enabled", True))
+            background = str(current.get("background") or "auto")
+            if "enabled" in payload:
+                raw_enabled = payload.get("enabled")
+                if isinstance(raw_enabled, (dict, list, tuple, set)):
+                    raise ValueError("enabled 必须是布尔值")
+                enabled = parse_bool(raw_enabled)
+            if "background" in payload:
+                background = validate_official_background(payload.get("background"))
+            self.config["official"] = {"enabled": bool(enabled), "background": background}
+            normalize_config(self.config)
+            save_config(self.config_path, self.config)
+            saved_official = copy.deepcopy(self.config["official"])
+        self.log(
+            "settings changed: 官方内容设置已更新"
+            f"（enabled={'true' if saved_official['enabled'] else 'false'}，"
+            f"background={saved_official['background']}）",
+            "official",
+        )
+        # 启用时顺带取一次 feed（可能走网络）；禁用时 feed 直接返回不可用，不读缓存也不联网
+        feed = self.official.feed()
+        return {**feed, "official": saved_official}
 
     # -----------------------------------------------------------------------
     # 桌面版：桌面设置 / Ex_M / 启动原神
@@ -1767,6 +1848,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desktop/game-status":
                 self.send_json(self.app.game_status())
                 return
+            if path == "/api/official/feed":
+                self.send_json(self.app.official_feed())
+                return
+            if path.startswith("/api/official/media/"):
+                media_id = unquote(path[len("/api/official/media/"):])
+                media = self.app.official_media(media_id)
+                if media is None:
+                    self.send_error_json("官方图片不存在", HTTPStatus.NOT_FOUND)
+                    return
+                data, content_type = media
+                self.send_bytes(data, content_type)
+                return
             if path == "/api/update/status":
                 self.send_json(self.app.update_status())
                 return
@@ -1821,6 +1914,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desktop/launch-game":
                 result = self.app.launch_game(local=self._client_is_local())
                 self.send_json(result)
+                return
+            if path == "/api/official/settings":
+                result = self.app.update_official_settings(payload, local=self._client_is_local())
+                self.send_json(result)
+                return
+            if path == "/api/official/refresh":
+                self.send_json(self.app.refresh_official_feed())
+                return
+            if path == "/api/official/cache/clear":
+                self.send_json(self.app.clear_official_cache())
                 return
             if path == "/api/update/check":
                 is_auto = bool(payload.get("auto")) if isinstance(payload, dict) else False
@@ -1962,11 +2065,18 @@ class Handler(BaseHTTPRequestHandler):
         # 如果是 HTML 文件，给静态资源添加版本号
         if content_type == "text/html":
             html_content = data.decode("utf-8")
-            for script in ("shop.js", "app.js"):
+            for script in ("shop.js", "app.js", "official.js", "home.js", "settings.js", "shell.js"):
                 script_path = WEB_ROOT / script
                 if script_path.exists():
                     mtime = int(script_path.stat().st_mtime)
                     html_content = html_content.replace(f'src="/{script}"', f'src="/{script}?v={mtime}"')
+            for stylesheet in ("ui.css",):
+                style_path = WEB_ROOT / stylesheet
+                if style_path.exists():
+                    mtime = int(style_path.stat().st_mtime)
+                    html_content = html_content.replace(
+                        f'href="/{stylesheet}"', f'href="/{stylesheet}?v={mtime}"'
+                    )
             data = html_content.encode("utf-8")
 
         # ETag 取最终发出的内容：HTML 里注入了脚本版本号，只看 HTML 文件本身会让旧页面一直 304
@@ -2004,6 +2114,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def send_bytes(self, data: bytes, content_type: str) -> None:
+        """发送二进制响应（官方图片）：不套 JSON、不加 charset。"""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        # 本机磁盘缓存已负责省流量；浏览器不长期缓存，清缓存 / 刷新后能立即重新取图
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def send_error_json(self, message: str, status: HTTPStatus) -> None:
         self.send_json({"ok": False, "error": message}, status=status)

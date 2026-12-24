@@ -181,6 +181,7 @@ class ConfigDefaultsTests(unittest.TestCase):
             DEFAULT_CONFIG["desktop"],
             {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""},
         )
+        self.assertEqual(DEFAULT_CONFIG["official"], {"enabled": True, "background": "auto"})
         self.assertEqual(DEFAULT_CONFIG["update"], {"check_on_start": True, "check_interval_hours": 6})
         self.assertNotIn("push", DEFAULT_CONFIG)
 
@@ -189,6 +190,7 @@ class ConfigDefaultsTests(unittest.TestCase):
             cfg = load_config(pathlib.Path(tmp) / "missing.yaml")
         self.assertNotIn("push", cfg)
         self.assertEqual(cfg["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""})
+        self.assertEqual(cfg["official"], {"enabled": True, "background": "auto"})
         self.assertEqual(cfg["update"], {"check_on_start": True, "check_interval_hours": 6})
         self.assertEqual(cfg["games"]["enabled"], ["genshin", "zzz", "planet"])
         for account in cfg["accounts"]:
@@ -310,6 +312,7 @@ class ConfigExampleTests(unittest.TestCase):
 
     def test_example_matches_backend_defaults(self):
         self.assertEqual(self.data["desktop"], DEFAULT_CONFIG["desktop"])
+        self.assertEqual(self.data["official"], DEFAULT_CONFIG["official"])
         self.assertEqual(self.data["update"], DEFAULT_CONFIG["update"])
         self.assertEqual(self.data["games"]["enabled"], ["genshin", "zzz", "planet"])
         self.assertEqual(set(self.data["games"]["black_list"]), {"genshin", "zzz", "planet"})
@@ -340,6 +343,7 @@ class ConfigExampleTests(unittest.TestCase):
             path.write_text(self.text, encoding="utf-8")
             loaded = load_config(path)
         self.assertEqual(loaded["desktop"], DEFAULT_CONFIG["desktop"])
+        self.assertEqual(loaded["official"], DEFAULT_CONFIG["official"])
         self.assertEqual(loaded["update"], DEFAULT_CONFIG["update"])
         self.assertEqual(loaded["games"]["enabled"], ["genshin", "zzz", "planet"])
         self.assertNotIn("push", loaded)
@@ -486,6 +490,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         self.assertNotIn("push", payload)
         self.assertEqual(set(payload["update"]), {"check_on_start", "check_interval_hours"})
         self.assertEqual(payload["update"], {"check_on_start": False, "check_interval_hours": 6})
+        self.assertEqual(payload["official"], {"enabled": True, "background": "auto"})
         for account in payload["accounts"]:
             self.assertNotIn("region", account)
 
@@ -494,6 +499,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         payload = json.loads(json.dumps(before))
         # 页面拿旧快照/旧字段来保存：desktop 被篡改、夹带 push / starrail / mirrors / region
         payload["desktop"] = {"close_behavior": "exit", "autostart": True, "game_path": "C:\\evil.exe"}
+        payload["official"] = {"enabled": False, "background": "hacked"}
         payload["push"] = {"enable": True, "channels": [{"provider": "qqbot", "enable": True, "app_id": "x"}]}
         payload["update"] = {"check_on_start": True, "check_interval_hours": 12, "github_mirror": "https://mirror.invalid", "notify_on_update": True}
         payload["games"] = {"enabled": ["genshin", "starrail", "zzz"], "black_list": {"genshin": [], "starrail": ["1"]}}
@@ -505,6 +511,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         self.assertEqual(saved["desktop"], {
             "close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe",
         })
+        self.assertEqual(saved["official"], {"enabled": True, "background": "auto"})
         self.assertNotIn("push", saved)
         self.assertNotIn("push", saved["shop_exchange"])
         self.assertEqual(saved["update"], {"check_on_start": True, "check_interval_hours": 12})
@@ -516,6 +523,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         on_disk = load_config(self.config_path)
         self.assertNotIn("push", on_disk)
         self.assertEqual(on_disk["desktop"], saved["desktop"])
+        self.assertEqual(on_disk["official"], {"enabled": True, "background": "auto"})
         self.assertEqual(on_disk["update"], {"check_on_start": True, "check_interval_hours": 12})
         self.assertEqual(on_disk["games"]["enabled"], ["genshin", "zzz"])
         self.assertNotIn("region", on_disk["accounts"][0])

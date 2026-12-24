@@ -561,12 +561,12 @@ class DesktopInfoTests(_AppCase):
             {
                 "local", "desktop_mode", "version", "repo", "release_url", "close_behavior",
                 "close_behavior_options", "autostart", "autostart_supported", "game_path",
-                "exm_available", "exm_loader", "exm_config_available", "exm_options",
+                "game_path_valid", "exm_available", "exm_loader", "exm_config_available", "exm_options",
             },
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12242")
+        self.assertEqual(info["version"], "12251")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -581,6 +581,7 @@ class DesktopInfoTests(_AppCase):
         self.assertIs(info["autostart"], False)
         self.assertIs(info["autostart_supported"], False)
         self.assertEqual(info["game_path"], "E:\\Games\\YuanShen.exe")
+        self.assertIs(info["game_path_valid"], False)
         self.assertIs(info["exm_available"], True)
         self.assertEqual(info["exm_loader"], "loader.release.exe")
         self.assertIs(info["exm_config_available"], True)
@@ -598,10 +599,12 @@ class DesktopInfoTests(_AppCase):
         with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
             self.app.update_desktop_settings({"close_behavior": "exit"}, local=True)
             self.assertEqual(self.app.desktop_info()["game_path"], "E:\\From\\Exm.exe")
+            self.assertIs(self.app.desktop_info()["game_path_valid"], False)
             exe = self.make_exe()
             self.app.update_desktop_settings({"game_path": str(exe)}, local=True)
             info = self.app.desktop_info()
         self.assertEqual(info["game_path"], str(exe))
+        self.assertIs(info["game_path_valid"], True)
 
     def test_exm_unavailable_when_no_candidate(self):
         empty_project = self.root / "nope"
@@ -942,6 +945,7 @@ class DesktopHttpTests(_AppCase):
         self.assertEqual(body["local"], True)
         self.assertEqual(body["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(body["game_path"], "E:\\Old\\Genshin\\YuanShen.exe")
+        self.assertIs(body["game_path_valid"], False)
         self.assertTrue(body["exm_available"])
         self.assertTrue(body["exm_config_available"])
         self.assertEqual(body["exm_options"], {"fpsvalue": 120, "ndither": 1, "hideuid": None})
@@ -1006,6 +1010,8 @@ class DesktopHttpTests(_AppCase):
             ("GET", "/api/device", None),
             ("GET", "/api/desktop/info", None),
             ("GET", "/api/desktop/game-status", None),
+            ("GET", "/api/official/feed", None),
+            ("GET", "/api/official/media/0123456789abcdef", None),
             ("GET", "/api/update/status", None),
             ("GET", "/api/update/install-status", None),
             ("GET", "/api/auth/status", None),
@@ -1015,6 +1021,9 @@ class DesktopHttpTests(_AppCase):
             ("POST", "/api/desktop/settings", {"game_path": str(self.exe)}),
             ("POST", "/api/desktop/settings", {"exm_options": {"fpsvalue": 144, "hideuid": 1}}),
             ("POST", "/api/desktop/launch-game", {}),
+            ("POST", "/api/official/settings", {"enabled": False, "background": "bg-2"}),
+            ("POST", "/api/official/refresh", {}),
+            ("POST", "/api/official/cache/clear", {}),
             ("POST", "/api/run", {}),
             ("POST", "/api/update/check", {}),
             ("POST", "/api/update/apply", {}),
@@ -1051,6 +1060,10 @@ class DesktopHttpTests(_AppCase):
             stack.enter_context(patch.object(self.app, "complete_login_captcha", return_value={}))
             stack.enter_context(patch.object(self.app, "refresh_login_qr"))
             stack.enter_context(patch.object(self.app, "cancel_login"))
+            # 官方内容路由若本机校验失效，也不允许真的联网 / 清缓存
+            stack.enter_context(patch.object(self.app.official, "feed", return_value={}))
+            stack.enter_context(patch.object(self.app.official, "get_media", return_value=None))
+            stack.enter_context(patch.object(self.app.official, "clear_cache"))
             for method, path, body in routes:
                 with self.subTest(method=method, path=path, body=body):
                     status, payload = self.request(path, body, method=method)

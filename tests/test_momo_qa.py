@@ -171,7 +171,7 @@ class LegacyConfigMigrationTests(unittest.TestCase):
 class ReleaseArtifactTests(unittest.TestCase):
     def test_installer_sha256_matches_sha256sums(self):
         sums = ROOT / "release" / "SHA256SUMS.txt"
-        installer = ROOT / "release" / "MoMoLauncher-Setup-12242.exe"
+        installer = ROOT / "release" / "MoMoLauncher-Setup-12251.exe"
         if not (sums.is_file() and installer.is_file()):
             self.skipTest("release 产物不存在（构建前）")
         expected = None

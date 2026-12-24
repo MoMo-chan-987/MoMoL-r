@@ -31,9 +31,9 @@ class BrandAndFeatureTrimTests(unittest.TestCase):
 
     def test_brand_title_and_repo_links_are_momolauncher(self):
         self.assertIn("<title>MoMoLauncher</title>", self.html)
-        self.assertIn("<h1>MoMoLauncher", self.html)
-        self.assertIn('class="brand-sub">原神签到与便笺</span>', self.html)
         self.assertIn('/assets/momo-logo.png', self.html)
+        self.assertIn('class="brand"', self.html)
+        self.assertIn('aria-label="MoMoLauncher 启动台"', self.html)
         self.assertIn('href="https://github.com/MoMo-chan-987/MoMoL-r"', self.html)
         self.assertIn("github.com/MoMo-chan-987/MoMoL-r", self.html)
         self.assertIn('const GITHUB_REPO_URL = "https://github.com/MoMo-chan-987/MoMoL-r";', self.js)
@@ -213,15 +213,18 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
         cls.panels = re.findall(r'<details[^>]*data-panel="([^"]+)"', cls.html)
 
-    def test_launch_button_is_in_topbar_dashboard_actions(self):
-        actions = _block(self.html, 'data-view-actions="dashboard"', 'data-view-actions="note"')
-        self.assertIn('id="launchGameBtn"', actions)
-        self.assertIn("启动原神", actions)
-        self.assertIn('id="refreshBtn"', actions)
-        self.assertIn('id="runBtn"', actions)
-        self.assertIn('id="launchGameLabel"', actions)
-        self.assertNotIn("data-view-actions=", actions.replace('data-view-actions="dashboard"', "", 1))
-        self.assertIn(".actions .launch-game-btn", self.css)
+    def test_launch_button_is_the_new_home_cta_and_dock_actions_are_in_home(self):
+        home = _block(self.html, 'data-view-panel="home"', 'data-view-panel="dashboard"')
+        self.assertIn('id="launchGameBtn"', home)
+        self.assertIn('id="launchGameLabel"', home)
+        self.assertIn("启动原神", home)
+        self.assertIn('id="refreshBtn"', home)
+        self.assertIn('id="runBtn"', home)
+        self.assertIn('class="launch-btn primary launch-game-btn"', home)
+        self.assertNotIn("data-view-actions=", home)
+        ui_css = (WEBUI / "ui.css").read_text(encoding="utf-8")
+        self.assertIn(".launch-btn {", ui_css)
+        self.assertIn(".launch-btn.primary", ui_css)
 
     def test_launch_game_uses_desktop_api_with_loading_and_error_states(self):
         block = _block(self.js, "function updateLaunchButton() {", "function renderDesktopSettings() {")
@@ -232,11 +235,15 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         self.assertIn('showToast(response?.message || "正在启动原神…")', block)
         self.assertIn("启动原神失败", block)
         self.assertIn("launchingGame", block)
-        self.assertIn('launchingGame ? "启动中…" : "启动原神"', block)
-        self.assertIn("desktopInfo.local === false", block)
-        self.assertIn("desktopInfo.exm_available === false", block)
-        self.assertIn("未找到 Ex_M 启动器（loader.release.exe），无法启动原神", block)
+        self.assertIn('let label = "启动原神";', block)
+        self.assertIn('label = "启动中…";', block)
+        self.assertIn("info.local === false", block)
+        self.assertIn("info.exm_available === false", block)
+        self.assertIn("info.game_path_valid === false", block)
+        self.assertIn("未找到 Ex_M 启动器（loader.release.exe），点击检查启动环境", block)
         self.assertIn("仅允许在运行 MoMoLauncher 的电脑上启动原神", block)
+        self.assertIn("设置原神路径", block)
+        self.assertIn("检查启动环境", block)
         self.assertIn("aria-label", block)
         # 启动成功后轮询原神进程，检测到游戏启动再调用窗口最小化接口
         self.assertIn("startGameStartPolling()", block)
@@ -246,15 +253,15 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         bind = _block(self.js, "function bindDesktopEvents() {", "// ---------------------------------------------------------------------------\n// 版本检查")
         self.assertIn('$("launchGameBtn")?.addEventListener("click"', bind)
 
-    def test_desktop_settings_panel_is_in_left_column_with_required_controls(self):
-        self.assertIn("desktop", self.panels)
-        self.assertLess(self.panels.index("schedule"), self.panels.index("desktop"))
-        self.assertLess(self.panels.index("desktop"), self.panels.index("device"))
-        block = _block(self.html, 'data-panel="desktop"', 'data-panel="device"')
+    def test_desktop_settings_are_split_into_startup_and_window_groups(self):
+        self.assertNotIn("desktop", self.panels)
+        self.assertNotIn("device", self.panels)
+        startup = _block(self.html, 'data-mm-group="startup"', 'data-mm-group="window"')
+        window = _block(self.html, 'data-mm-group="window"', 'data-mm-group="official"')
+        for needle in ('data-mm-settings-group="startup"', 'id="mmSettings"', 'data-view-panel="settings"'):
+            self.assertIn(needle, self.html, f"缺少设置页分组标记 {needle}")
         for needle in (
             'id="desktopSettings"',
-            'id="desktopCloseBehavior"',
-            'id="desktopAutostart"',
             'id="desktopGamePath"',
             'id="desktopSaveBtn"',
             'id="desktopRetryBtn"',
@@ -268,11 +275,6 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
             'id="desktopExmOptionsHint"',
             'id="desktopStatus"',
             'role="status"',
-            "最小化到任务栏（默认）",
-            "最小化到系统托盘",
-            "直接退出程序",
-            "开机自启动",
-            "安装版可用",
             "原神游戏路径",
             "Ex_M 启动选项",
             "fpsvalue",
@@ -280,8 +282,18 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
             "hideuid",
             "aria-busy=\"true\"",
         ):
-            self.assertIn(needle, block, f"桌面设置面板缺少 {needle}")
-        self.assertRegex(self.html, r'<details[^>]*data-panel="desktop"[^>]*\bopen\b')
+            self.assertIn(needle, startup, f"启动与游戏分组缺少 {needle}")
+        for needle in (
+            'id="desktopCloseBehavior"',
+            'id="desktopAutostart"',
+            "最小化到任务栏（默认）",
+            "最小化到系统托盘",
+            "直接退出程序",
+            "开机自启动",
+            "安装版可用",
+            'id="mmWindowSaveBtn"',
+        ):
+            self.assertIn(needle, window, f"窗口与托盘分组缺少 {needle}")
 
     def test_desktop_info_loading_and_save_contract(self):
         block = _block(self.js, "function renderDesktopSettings() {", "function bindDesktopEvents() {")
@@ -352,7 +364,7 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
     def test_desktop_accessibility_and_mobile_rules(self):
         self.assertIn('aria-label="关闭窗口时的行为"', self.html)
         self.assertIn('id="desktopAutostartHint"', self.html)
-        self.assertIn('aria-live="polite"', _block(self.html, 'data-panel="desktop"', 'data-panel="device"'))
+        self.assertIn('aria-live="polite"', _block(self.html, 'data-mm-group="startup"', 'data-mm-group="window"'))
         self.assertIn("desktopErrorText", self.js)
         self.assertIn("#desktopSettings button:focus-visible", self.css)
         self.assertIn("#desktopSettings input:focus-visible", self.css)
@@ -361,7 +373,7 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         self.assertIn(".desktop-hint", self.css)
 
     def test_exm_options_controls_and_hints(self):
-        block = _block(self.html, 'data-panel="desktop"', 'data-panel="device"')
+        block = _block(self.html, 'data-mm-group="startup"', 'data-mm-group="window"')
         for needle in (
             'role="group" aria-labelledby="desktopExmOptionsTitle"',
             'id="desktopExmFps"',
@@ -441,7 +453,8 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         cls.update_js = _block(cls.js, "// 版本检查与 GitHub Release 下载提示", "function refreshDashboard() {")
 
     def test_update_panel_markup_uses_release_terms(self):
-        self.assertIn('data-panel="update"', self.html)
+        self.assertIn('data-mm-group="about"', self.html)
+        self.assertIn('data-mm-settings-group="about"', self.html)
         self.assertIn('id="updatePanel"', self.html)
         self.assertIn('id="updateBadgeBtn"', self.html)
         self.assertIn('id="updateBanner"', self.html)
@@ -670,19 +683,16 @@ class DailyTasksUiTests(unittest.TestCase):
         cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
         cls.daily_js = _block(cls.js, "// 首页「今日任务」：读取 /api/status 的 daily_tasks", "// 实时便笺：原粹树脂 / 洞天财瓮")
 
-    def test_daily_tasks_container_is_sibling_inside_note_preview_panel(self):
-        panel = _block(self.html, "data-panel=\"note-preview\"", "data-panel=\"tasks\"")
-        self.assertIn('id="notePreview"', panel)
-        self.assertIn('id="dailyTasks"', panel)
-        self.assertLess(panel.index('id="notePreview"'), panel.index('id="dailyTasks"'))
-        self.assertIn('role="region"', panel)
-        self.assertIn('aria-label="今日任务"', panel)
-        self.assertIn('class="daily-tasks is-hidden"', panel)
-        # 在 #notePreview 容器之外，不会随它的加载/错误/空状态一起被替换或隐藏
-        preview_open = self.html.index('id="notePreview"')
-        preview_close = self.html.index("</div>", preview_open)
-        self.assertNotIn('id="dailyTasks"', self.html[preview_open:preview_close])
-        self.assertGreater(self.html.index('id="dailyTasks"'), preview_close)
+    def test_daily_tasks_container_lives_in_checkin_without_legacy_preview(self):
+        checkin = _block(self.html, 'data-view-panel="dashboard"', 'data-view-panel="note"')
+        self.assertNotIn('id="notePreview"', self.html)
+        self.assertNotIn('data-panel="note-preview"', self.html)
+        self.assertIn('id="dailyTasks"', checkin)
+        self.assertIn('role="region"', checkin)
+        self.assertIn('aria-label="今日任务"', checkin)
+        self.assertIn('class="daily-tasks is-hidden"', checkin)
+        self.assertLess(checkin.index('id="accounts"'), checkin.index('id="dailyTasks"'))
+        self.assertLess(checkin.index('id="dailyTasks"'), checkin.index('id="taskButtons"'))
 
     def test_refresh_status_and_config_changes_render_daily_tasks(self):
         refresh = _block(self.js, "async function refreshStatus() {", "function isEditingShopConfig()")
@@ -868,8 +878,11 @@ class PreviewRegressionStaticTests(unittest.TestCase):
         html = (WEBUI / "index.html").read_text(encoding="utf-8")
         js = (WEBUI / "app.js").read_text(encoding="utf-8")
         panels = re.findall(r'<details[^>]*data-panel="([^"]+)"', html)
-        self.assertLess(panels.index("accounts"), panels.index("note-preview"))
-        self.assertLess(panels.index("note-preview"), panels.index("tasks"))
+        self.assertNotIn("note-preview", panels)
+        self.assertLess(panels.index("accounts"), panels.index("tasks"))
+        self.assertIn('id="mmHome"', html)
+        self.assertIn('id="mmHud"', html)
+        self.assertNotIn('id="notePreview"', html)
         for needle in ("const NOTE_VIEW", "function loadDailyNote", "function ensureNoteLoaded", "function updateNoteLive", "function renderNotePreview", "function bindNoteEvents"):
             self.assertIn(needle, js)
         start = js[js.index("function startApp()"):js.index("function startApp()") + 1800]
@@ -879,8 +892,9 @@ class PreviewRegressionStaticTests(unittest.TestCase):
 
     def test_note_preview_panel_key_not_broken_by_desktop_key(self):
         html = (WEBUI / "index.html").read_text(encoding="utf-8")
-        self.assertIn('data-panel="note-preview"', html)
-        self.assertIn('data-panel="desktop"', html)
+        self.assertNotIn('data-panel="note-preview"', html)
+        self.assertNotIn('data-panel="desktop"', html)
+        self.assertIn('data-mm-group="startup"', html)
         js = (WEBUI / "app.js").read_text(encoding="utf-8")
         self.assertIn("function initPanelState()", js)
         self.assertIn("const open = saved?.[panel.dataset.panel];", js)

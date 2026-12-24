@@ -38,7 +38,8 @@ let expandedCloudAccounts = new Set();
 let taskModalKind = null;     // 当前在弹窗里配置的任务（game / cloud / bbs）
 let taskModalEl = null;
 let logsPinnedToBottom = true;
-let activeView = "dashboard";
+let activeView = "home";
+let lastStatus = null;
 const ACCOUNTS_VISIBLE = 3;      // 账号栏最多同时露出几个账号，其余在列表里滚动
 const PANEL_STATE_KEY = "momolauncher.panels";
 const GITHUB_REPO_URL = "https://github.com/MoMo-chan-987/MoMoL-r";
@@ -102,8 +103,19 @@ async function api(path, options = {}) {
   return data;
 }
 
+function momoEmit(name, detail) {
+  try {
+    if (typeof document !== "undefined" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent(name, { detail }));
+    }
+  } catch {
+    // 事件只是新壳层的刷新信号，失败不影响原有逻辑
+  }
+}
+
 function showToast(message) {
   const toast = $("toast");
+  if (!toast) return;
   toast.textContent = message;
   toast.classList.add("show");
   clearTimeout(toastTimer);
@@ -127,6 +139,7 @@ async function loadConfig({ checkUpdate = false } = {}) {
   } else {
     loadUpdateStatus({ triggerAutoCheck: true });
   }
+  momoEmit("momo:config", config);
 }
 
 function renderConfig() {
@@ -1059,6 +1072,7 @@ function scheduleAutoSave() {
 
 async function refreshStatus() {
   const status = await api("/api/status");
+  lastStatus = status;
   const scheduler = status.scheduler || {};
   const exchangeScheduler = status.exchange_scheduler || {};
   const shopExchange = status.shop_exchange || null;
@@ -1071,14 +1085,17 @@ async function refreshStatus() {
   const logs = status.logs || [];
   const accounts = config?.accounts || [];
   const loggedIn = accounts.filter((account) => account.stuid).length;
-  $("accountMetric").textContent = `${loggedIn}/${accounts.length}`;
-  $("scheduleMetric").textContent = scheduler.running
-    ? "执行中"
-    : scheduler.enabled
-      ? "已启用"
-      : "已关闭";
-  $("nextRun").textContent = formatTime(scheduler.next_run);
-  $("lastResult").textContent = latestResultText(scheduler, login, logs);
+  const setMetric = (id, text) => {
+    const el = $(id);
+    if (el) el.textContent = text;
+  };
+  setMetric("accountMetric", `${loggedIn}/${accounts.length}`);
+  setMetric(
+    "scheduleMetric",
+    scheduler.running ? "执行中" : scheduler.enabled ? "已启用" : "已关闭",
+  );
+  setMetric("nextRun", formatTime(scheduler.next_run));
+  setMetric("lastResult", latestResultText(scheduler, login, logs));
 
   receiveShopStatus(exchangeScheduler, shopExchange);
   updateLogs(logs);
@@ -1094,7 +1111,11 @@ async function refreshStatus() {
     activeLoginIndex = login.account_index ?? activeLoginIndex;
   }
   renderLoginSlot(login);
-  $("runBtn").disabled = Boolean(scheduler.running);
+  const runBtn = $("runBtn");
+  if (runBtn) {
+    runBtn.disabled = Boolean(scheduler.running || !loggedIn);
+    runBtn.title = !loggedIn ? "请先登录账号" : scheduler.running ? "任务正在运行" : "立即签到";
+  }
   renderDailyTasks();
   document.querySelectorAll("[data-login]").forEach((button) => {
     button.disabled = Boolean(login.running);
@@ -1118,6 +1139,7 @@ async function refreshStatus() {
   }
   lastLoginStatus = login.status || "";
   handleTaskVerification(status.task_verification || null);
+  momoEmit("momo:status", status);
 }
 
 function isEditingShopConfig() {
@@ -1304,6 +1326,7 @@ function renderLocalLoginPanel(slot, panel) {
 
 function updateLogs(logs) {
   const logBox = $("logs");
+  if (!logBox) return;
   const wasPinned = logsPinnedToBottom || isScrolledNearBottom(logBox);
   const nextText = logs.join("\n");
   if (logBox.textContent !== nextText) {
@@ -1316,6 +1339,7 @@ function updateLogs(logs) {
 
 function scrollLogsToBottom() {
   const logBox = $("logs");
+  if (!logBox) return;
   logBox.scrollTop = logBox.scrollHeight;
   logsPinnedToBottom = true;
 }
@@ -1496,7 +1520,7 @@ function showGeetestDialog(data, options = {}) {
       </div>
     `;
     document.body.insertBefore(overlay, document.querySelector(".toast"));
-    const shell = document.querySelector(".shell");
+    const shell = document.querySelector(".app, .shell");
     const previousFocus = document.activeElement;
     let closed = false;
     const cleanup = () => {
@@ -2042,7 +2066,7 @@ function escapeAttr(value) {
   return escapeHtml(value);
 }
 
-const VIEW_ORDER = ["dashboard", "shop", "note"];
+const VIEW_ORDER = ["home", "note", "dashboard", "shop", "settings"];
 const VIEW_LEAVE_MS = 130;
 const VIEW_ENTER_MS = 320;
 const VIEW_ANIM_CLASSES = [
@@ -2138,12 +2162,14 @@ function applyViewState(targetView, { direction = "", animateEnter = false } = {
   }
   if (targetView === "dashboard") updateNoteLive();
   scheduleLogFit();
+  momoEmit("momo:view", targetView);
 }
 
 function switchView(view, { animate = true } = {}) {
   const targetView = view || "dashboard";
   const prevView = activeView;
   const panels = Array.from(document.querySelectorAll("[data-view-panel]"));
+  if (!panels.some((panel) => panel.dataset.viewPanel === targetView)) return;
   const currentPanel = panels.find(
     (panel) => !panel.classList?.contains?.("is-hidden"),
   );
@@ -2627,23 +2653,41 @@ function syncDesktopConfig(info) {
 function updateLaunchButton() {
   const button = $("launchGameBtn");
   if (!button) return;
-  let disabled = launchingGame || desktopLoading;
-  let title = launchingGame ? "正在启动原神…" : "启动原神";
-  if (!desktopLoading && desktopInfo) {
-    if (desktopInfo.local === false) {
+  const info = desktopInfo;
+  const checking = Boolean(desktopLoading && !info);
+  let disabled = Boolean(launchingGame || checking);
+  let label = "启动原神";
+  let title = "启动原神";
+  let mode = "launch";
+  if (launchingGame) {
+    label = "启动中…";
+    title = "正在启动原神…";
+  } else if (checking) {
+    label = "正在检查环境…";
+    title = "正在读取桌面环境…";
+  } else if (info) {
+    if (info.local === false) {
       disabled = true;
+      label = "仅本机可启动";
       title = "仅允许在运行 MoMoLauncher 的电脑上启动原神";
-    } else if (desktopInfo.exm_available === false) {
-      disabled = true;
-      title = "未找到 Ex_M 启动器（loader.release.exe），无法启动原神";
+      mode = "blocked";
+    } else if (info.exm_available === false) {
+      label = "检查启动环境";
+      title = "未找到 Ex_M 启动器（loader.release.exe），点击检查启动环境";
+      mode = "settings";
+    } else if (info.game_path_valid === false) {
+      label = "设置原神路径";
+      title = info.game_path ? "原神游戏路径无效，点击重新设置" : "还没有设置原神游戏路径，点击去设置";
+      mode = "settings";
     }
   }
   button.disabled = disabled;
   button.classList.toggle("is-loading", launchingGame);
+  button.dataset.mode = mode;
   button.title = title;
-  button.setAttribute("aria-label", launchingGame ? "正在启动原神" : "启动原神");
-  const label = $("launchGameLabel");
-  if (label) label.textContent = launchingGame ? "启动中…" : "启动原神";
+  button.setAttribute("aria-label", title);
+  const labelEl = $("launchGameLabel");
+  if (labelEl) labelEl.textContent = label;
 }
 
 function stopGameStartPolling() {
@@ -2690,7 +2734,14 @@ function startGameStartPolling() {
 
 async function launchGame() {
   if (launchingGame) return;
-  if (desktopInfo && (desktopInfo.local === false || desktopInfo.exm_available === false)) return;
+  if (desktopInfo && desktopInfo.local === false) return;
+  if (desktopInfo && (desktopInfo.exm_available === false || desktopInfo.game_path_valid === false)) {
+    switchView("settings", { animate: false });
+    if (window.MomoSettings && typeof window.MomoSettings.openGroup === "function") {
+      window.MomoSettings.openGroup("startup");
+    }
+    return;
+  }
   stopGameStartPolling();
   launchingGame = true;
   updateLaunchButton();
@@ -2898,12 +2949,14 @@ async function loadDesktopInfo() {
     syncDesktopConfig(desktopInfo);
     renderDesktopSettings();
     updateLaunchButton();
+    momoEmit("momo:desktop", desktopInfo);
   } catch (error) {
     if (seq !== desktopInfoSeq) return;
     desktopLoading = false;
     desktopLoadError = desktopErrorText(error, "无法连接本地服务，请稍后重试。");
     renderDesktopSettings();
     updateLaunchButton();
+    momoEmit("momo:desktop", desktopInfo);
   }
 }
 
@@ -3008,12 +3061,14 @@ async function saveDesktopSettings() {
     desktopSaveMessage = { tone: "ok", text: "桌面设置已保存" };
     renderDesktopSettings();
     updateLaunchButton();
+    momoEmit("momo:desktop", desktopInfo);
     showToast("桌面设置已保存");
   } catch (error) {
     desktopSaving = false;
     desktopSaveMessage = { tone: "error", text: desktopErrorText(error, "保存失败，请稍后重试。") };
     renderDesktopSettings();
     updateLaunchButton();
+    momoEmit("momo:desktop", desktopInfo);
     showToast(desktopSaveMessage.text);
   }
 }
@@ -3830,11 +3885,12 @@ async function checkForUpdate({ silent = false } = {}) {
 }
 
 function openUpdatePanel() {
-  switchView("dashboard", { animate: false });
-  const panel = document.querySelector('details.panel[data-panel="update"]');
-  if (panel) {
-    panel.open = true;
-    panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  switchView("settings", { animate: false });
+  if (window.MomoSettings && typeof window.MomoSettings.openGroup === "function") {
+    window.MomoSettings.openGroup("about");
+  } else {
+    const panel = document.getElementById("updatePanel");
+    panel?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -5038,6 +5094,7 @@ async function loadDailyNote({ autoVerify = true } = {}) {
     renderNotePreview();
   } finally {
     if (seq === noteLoadSeq) noteUpdateControls();
+    if (seq === noteLoadSeq) momoEmit("momo:note");
   }
 }
 
@@ -5531,10 +5588,13 @@ function bindEvents() {
       scheduleAutoSave();
     }
   });
-  $("refreshBtn").addEventListener("click", () => {
-    refreshDashboard();
+  $("refreshBtn")?.addEventListener("click", () => {
+    if (noteLoading) return;
+    noteLastVerifySignature = "";
+    loadDailyNote();
+    refreshStatus().catch(() => {});
   });
-  $("runBtn").addEventListener("click", () =>
+  $("runBtn")?.addEventListener("click", () =>
       runNow().catch((error) => showToast(error.message)),
   );
   $("dailyTasks")?.addEventListener("click", (event) => {
@@ -5542,7 +5602,7 @@ function bindEvents() {
     if (!button || button.disabled) return;
     runNow().catch((error) => showToast(error.message));
   });
-  $("logs").addEventListener("scroll", () => {
+  $("logs")?.addEventListener("scroll", () => {
     logsPinnedToBottom = isScrolledNearBottom($("logs"));
   });
   document.querySelectorAll("[data-view]").forEach((button) => {
@@ -5582,5 +5642,36 @@ function startApp() {
     refreshStatus().catch(() => {});
   }, 3000);
 }
+
+// 新壳层（home / settings / drawer）通过这里的只读快照和动作入口复用原有业务逻辑。
+window.MomoLegacy = {
+  api,
+  showToast,
+  runNow,
+  refreshStatus,
+  loadDailyNote,
+  loadDesktopInfo,
+  saveDesktopSettings,
+  launchGame,
+  openUpdatePanel,
+  checkForUpdate,
+  loadConfig,
+  refreshAccountBalances,
+  autoSaveConfig,
+  switchView,
+  get apiReady() { return true; },
+  getConfig: () => config,
+  getNoteData: () => noteData,
+  getNoteLoading: () => noteLoading,
+  getNoteError: () => noteError,
+  getNoteRequested: () => noteRequested,
+  getDesktopInfo: () => desktopInfo,
+  getDesktopLoading: () => desktopLoading,
+  getDesktopError: () => desktopLoadError,
+  getUpdateState: () => updateState,
+  getLastStatus: () => lastStatus,
+  getActiveView: () => activeView,
+  getAccounts: () => (config && Array.isArray(config.accounts) ? config.accounts : []),
+};
 
 startApp();

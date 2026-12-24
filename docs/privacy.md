@@ -4,7 +4,7 @@
 
 ## 一句话结论
 
-账号数据**只保存在本机**。应用本身没有任何 `git`、`push`、上传文件或遥测代码；更新检查只向 GitHub 发只读 `GET` 请求（Release API / releases.atom），不会发送账号、Cookie、日志或本地文件。桌面窗口使用只监听 `127.0.0.1` 的本地回环界面服务，仅接受本机回环请求；从 12242 起不再有独立浏览器入口、外网/LAN 监听或 Web 密码。维护者在提交、推送、打包、上传 Release 时另有强制守卫，禁止运行数据进入 Git 或发布资产。
+账号数据**只保存在本机**。应用本身没有任何 `git`、`push`、上传文件或遥测代码；更新检查只向 GitHub 发只读 `GET` 请求（Release API / releases.atom）；启用官方内容时，首页会向官方公开启动器接口发无 Cookie、无登录态的只读 `GET` 请求（见下）。这些请求都不会发送账号、Cookie、日志或本地文件。桌面窗口使用只监听 `127.0.0.1` 的本地回环界面服务，仅接受本机回环请求；从 12242 起不再有独立浏览器入口、外网/LAN 监听或 Web 密码。维护者在提交、推送、打包、上传 Release 时另有强制守卫，禁止运行数据进入 Git 或发布资产。
 
 ## 本机数据位置
 
@@ -16,6 +16,7 @@
 | `data/credentials.yaml` | Cookie、`stoken`、设备凭据、云游戏令牌等 | 否 |
 | `data/webview/` | WebView2 桌面内嵌界面数据（缓存/本地存储） | 否 |
 | `data/daily-status.json` | 首页「今日任务」当日状态（账号名/角色、奖励、进度；不含 Cookie/token） | 否 |
+| `data/official-content/` | 官方内容缓存：`feed.json`（背景/banner/帖子公开字段及图片私有登记表）+ `images/`（按需下载的官方图片，总量上限 64 MiB）；不含账号、Cookie 或登录态 | 否 |
 | `logs/` | 运行日志（可能含账号名、UID、接口信息） | 否 |
 | `desktop-state.json` | 窗口位置/大小等 | 否 |
 | `desktop-ipc.json` | 单实例 IPC 端口与随机令牌（仅本机回环） | 否 |
@@ -27,6 +28,7 @@
 ## 应用会联网做什么
 
 - 登录、签到、便笺、云游戏、兑换等：只调用对应的官方游戏/社区接口，用你本机保存的凭据完成你主动发起的操作。
+- 官方内容（当前仅一款游戏）：默认启用；从 `hyp-api.mihoyo.com` 的两个公开启动器接口读取背景、banner 与活动/公告/资讯，并从 `mihoyo.com` / `miyoushe.com`（含子域名）官方 CDN 按需下载图片。**不发送 Cookie、Authorization 或账号信息**；只在设置「官方内容」启用时运行，关闭后既不联网也不读该缓存。图片只接受 https、webp/png/jpeg、校验 magic/类型且单张 ≤8 MiB，缓存到 `data/official-content/`，可在界面「清除缓存」随时删除。公开 feed 只返回本机 `/api/official/media/<media_id>`，不暴露原始 CDN 地址；点击官方资讯/仓库链接只用系统默认浏览器打开。
 - 本机界面：桌面窗口通过 `127.0.0.1` 的随机端口加载 `momolauncher/webui/` 静态资源并调用本机 API；`Handler` 在任何路由前统一拒绝非回环请求（`403 {"ok": false, "error": "仅允许本机访问"}`），不监听 LAN/外网，也没有独立浏览器入口、密码登录或会话 Cookie。`momolauncher/webui/` 与 `service/web.py` 是桌面界面本体，仍随安装包发布。
 - 检查更新：只向 GitHub 公开仓库发送 **GET** 请求读取最新 Release；失败时回退读取公开 Atom feed。请求不携带 Cookie、账号、日志、设备信息或本机文件。
 - 安装版一键更新：只有你点击「一键更新」后，才会向 GitHub Release 下载安装包和 `SHA256SUMS.txt` 到系统临时目录并校验 SHA-256；随后启动安装器覆盖安装并重启。下载去程不携带任何账号/日志/本机数据，更新完成后临时目录由辅助脚本清理；不会上传任何文件。
@@ -64,12 +66,13 @@
 5. 提交并推送（pre-push 会检查新增提交）；创建/更新 Release 时**只上传** `release/MoMoLauncher-Setup-<版本>.exe` 与 `release/SHA256SUMS.txt`，并更新说明中的 SHA。
 6. 上传后抽查公开资产列表与安装包 SHA-256，确认无多余文件。
 
-## 当前审计记录（2026-12-24，12242）
+## 当前审计记录（2026-12-25，12251）
 
 - `git ls-files` 无 `config.yaml`、`data/`、`logs/`、`credentials*`、桌面状态文件；仅 `config.example.yaml` 模板。
 - 提交历史无上述运行数据；`privacy_guard.py --history` 通过。
 - 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`、`v12242`…），`dist/MoMoLauncher` 无运行数据。
 - 已安装版的 `config.yaml` / `data/credentials.yaml` 位于你选择的安装目录（默认 `%LOCALAPPDATA%\Programs\MoMoLauncher`，也可安装到 `D:\Softwares\MoMoLauncher`），不在仓库目录中；核对只查看文件是否存在与大小/时间，不读取或输出内容。
 - 12242 起独立浏览器 Web UI 已移除：本地回环服务只服务桌面窗口，非回环请求 403；旧 `web` 配置段（含旧密码哈希）加载时丢弃；`momolauncher/webui/` 是桌面内嵌界面本体，不是可删除的独立站点。
+- 12251 界面重构新增 `data/official-content/` 本机缓存（公开 feed + 按需下载的官方图片，上限 64 MiB，不含账号/凭证；关闭官方内容后不联网也不读缓存）；仅从官方公开启动器接口与官方 CDN（mihoyo.com / miyoushe.com）无 Cookie 读取；`official` 设置只能通过 `/api/official/settings` 修改，普通 `/api/config` 保存会保留服务端值。字体目录只新增得意黑 Smiley Sans（OFL-1.1）与许可文本。
 
 如发现任何疑似泄漏或对守卫有疑问，请先不要推送/上传，人工确认后再继续。

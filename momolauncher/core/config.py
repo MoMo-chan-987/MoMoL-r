@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import pathlib
+import re
 import uuid
 from typing import Any
 
@@ -61,6 +62,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "autostart": False,
         "game_path": "",
     },
+    # 官方内容（仅原神）：只通过 /api/official/settings 修改；普通配置保存一律沿用服务端当前值
+    "official": {"enabled": True, "background": "auto"},
     "update": {
         "check_on_start": True,
         "check_interval_hours": 6,
@@ -146,6 +149,7 @@ def normalize_config(config: dict[str, Any]) -> None:
         "autostart": parse_bool(desktop.get("autostart", False)),
         "game_path": str(desktop.get("game_path") or "").strip(),
     }
+    normalize_official(config)
     accounts = config.setdefault("accounts", [])
     if isinstance(accounts, dict):
         config["accounts"] = [accounts]
@@ -302,6 +306,50 @@ def normalize_shop_exchange(config: dict[str, Any]) -> None:
         if plan["goods_id"]:
             plans.append(plan)
     shop["plans"] = plans
+
+
+OFFICIAL_BACKGROUND_AUTO = "auto"
+OFFICIAL_BACKGROUND_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
+OFFICIAL_BACKGROUND_ERROR = "官方背景取值无效：只能是 auto 或 1-64 位字母、数字、下划线、连字符"
+
+
+def normalize_official_background(value: Any) -> str:
+    """背景值规整：auto 或 1-64 位字母数字下划线连字符，其它一律回到 auto。"""
+    text = str(value if value is not None else "").strip()
+    if text == OFFICIAL_BACKGROUND_AUTO or OFFICIAL_BACKGROUND_PATTERN.fullmatch(text):
+        return text
+    return OFFICIAL_BACKGROUND_AUTO
+
+
+def validate_official_background(value: Any) -> str:
+    """校验 /api/official/settings 提交的 background：不合规抛 ValueError（不静默回退）。"""
+    if not isinstance(value, str):
+        raise ValueError(OFFICIAL_BACKGROUND_ERROR)
+    text = value.strip()
+    if text == OFFICIAL_BACKGROUND_AUTO or OFFICIAL_BACKGROUND_PATTERN.fullmatch(text):
+        return text
+    raise ValueError(OFFICIAL_BACKGROUND_ERROR)
+
+
+def normalize_official_values(value: Any) -> dict[str, Any]:
+    official = value if isinstance(value, dict) else {}
+    return {
+        "enabled": parse_bool(official.get("enabled", True)),
+        "background": normalize_official_background(official.get("background", OFFICIAL_BACKGROUND_AUTO)),
+    }
+
+
+def normalize_official(config: dict[str, Any]) -> None:
+    config["official"] = normalize_official_values(config.get("official"))
+
+
+def preserve_official_settings(old_config: dict[str, Any], new_config: dict[str, Any]) -> None:
+    """官方内容设置只能通过 /api/official/settings 修改。
+
+    页面提交的普通配置可能是旧快照，不能用它覆盖服务端已保存的 official 值。
+    """
+    old = old_config.get("official") if isinstance(old_config, dict) else None
+    new_config["official"] = normalize_official_values(old)
 
 
 # 这几项只由服务端在执行兑换时写入。页面提交的配置可能是几秒前的旧快照，

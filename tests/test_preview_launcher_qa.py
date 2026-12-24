@@ -52,16 +52,22 @@ class PreviewStaticContractTests(unittest.TestCase):
         cls.preview_js = cls.js[cls.js.index("// ---- 首页便笺预览"):cls.js.index("function bindEvents")]
         cls.panels = re.findall(r'<details[^>]*data-panel="([^"]+)"', cls.html)
 
-    def test_preview_panel_is_between_accounts_and_tasks_and_open_by_default(self):
-        self.assertIn("note-preview", self.panels)
-        self.assertLess(self.panels.index("accounts"), self.panels.index("note-preview"))
-        self.assertLess(self.panels.index("note-preview"), self.panels.index("tasks"))
-        block = self.html[self.html.index('data-panel="note-preview"') - 160:self.html.index('data-panel="note-preview"') + 260]
-        self.assertRegex(block, r'<details[^>]*data-panel="note-preview"[^>]*\bopen\b')
-        self.assertIn('id="notePreview"', self.html)
-        self.assertIn('role="region"', self.html)
-        self.assertIn('aria-label="便笺预览"', self.html)
-        self.assertIn('aria-busy="false"', self.html)
+    def test_home_replaced_preview_panel_with_compact_hud_and_checkin_keeps_shared_panels(self):
+        # Gate B：首页不再有独立的便笺预览大面板；账号/任务/调度拆入「签到」，便笺仍复用同一 loader。
+        self.assertNotIn("note-preview", self.panels)
+        self.assertNotIn('id="notePreview"', self.html)
+        self.assertIn("accounts", self.panels)
+        self.assertIn("tasks", self.panels)
+        self.assertIn("schedule", self.panels)
+        self.assertLess(self.panels.index("accounts"), self.panels.index("tasks"))
+        for needle in ('id="mmHud"', 'id="mmNewsCard"', 'id="mmLaunchBtn"', 'id="mmOnboarding"'):
+            # 新首页控件（启动 CTA 保留原 id，便于复用 app.js 的启动状态机）
+            if needle == 'id="mmLaunchBtn"':
+                self.assertIn('id="launchGameBtn"', self.html)
+            else:
+                self.assertIn(needle, self.html)
+        self.assertIn('id="dailyTasks"', self.html)
+        self.assertIn('class="daily-tasks is-hidden"', self.html)
 
     def test_preview_reuses_single_loader_and_never_fetches_by_itself(self):
         # Only loadDailyNote performs the fetch; the preview block must not add another fetch/api call.
@@ -152,8 +158,10 @@ class PreviewStaticContractTests(unittest.TestCase):
         init = self.js[start:self.js.index("// 日志栏：", start)]
         self.assertIn("const open = saved?.[panel.dataset.panel];", init)
         self.assertIn("if (typeof open === \"boolean\") panel.open = open;", init)
-        # Preview details has a different data-panel key, so old saved maps lack it -> default open.
-        self.assertIn('data-panel="note-preview" open', self.html)
+        # 旧 note-preview key 会被忽略；签到页的 accounts/tasks 默认 open。
+        self.assertIn('data-panel="accounts" open', self.html)
+        self.assertIn('data-panel="tasks" open', self.html)
+        self.assertNotIn('data-panel="note-preview"', self.html)
 
     def test_preview_list_scroll_is_css_capped(self):
         block = self.css[self.css.index(".note-preview-list {"):]

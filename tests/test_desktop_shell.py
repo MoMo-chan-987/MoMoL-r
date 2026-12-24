@@ -26,10 +26,11 @@ class GeometryTests(unittest.TestCase):
     def test_default_geometry_centered_in_work_area(self):
         with patch.object(desktop_app, "_work_area", return_value=(0, 0, 1920, 1040)):
             geometry = resolve_geometry(self.dir)
-        self.assertEqual(geometry["width"], 1280)
-        self.assertEqual(geometry["height"], 820)
-        self.assertEqual(geometry["x"], 320)
-        self.assertEqual(geometry["y"], 110)
+        # 首次启动外框与官方启动器实测一致（1295×727）；客户区约 1280×690（保留原生标题栏）。
+        self.assertEqual(geometry["width"], 1295)
+        self.assertEqual(geometry["height"], 727)
+        self.assertEqual(geometry["x"], 312)
+        self.assertEqual(geometry["y"], 156)
 
     def test_saved_geometry_restored_and_clamped(self):
         (self.dir / "desktop-state.json").write_text(
@@ -70,7 +71,7 @@ class GeometryTests(unittest.TestCase):
         (self.dir / "desktop-state.json").write_text("{not json", encoding="utf-8")
         with patch.object(desktop_app, "_work_area", return_value=(0, 0, 1920, 1040)):
             geometry = resolve_geometry(self.dir)
-        self.assertEqual((geometry["width"], geometry["height"]), (1280, 820))
+        self.assertEqual((geometry["width"], geometry["height"]), (1295, 727))
 
 
 class DataRootTests(unittest.TestCase):

@@ -57,6 +57,15 @@ desktop:
   autostart: false
   game_path: ""
 
+# 官方内容（仅原神）：首页轮播背景、活动横幅与官方资讯。
+# 只读取米哈游启动器公开的官方接口，不需要账号登录，也不携带 Cookie。
+# 通过界面或 POST /api/official/settings 修改；普通配置保存不会覆盖这里的值。
+#   enabled    是否加载官方内容；false 时既不读缓存也不联网
+#   background 背景 id；auto 表示跟随官方最新背景
+official:
+  enabled: true
+  background: auto
+
 # 更新：检查 GitHub 公开仓库 MoMo-chan-987/MoMoL-r 的最新 Release（只提示，不自动下载/安装）。
 # 不再支持 git / GHCR / Docker 自更新，也没有镜像加速、推送提醒等旧字段。
 update:

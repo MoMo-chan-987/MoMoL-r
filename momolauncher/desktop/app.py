@@ -36,10 +36,13 @@ from .single_instance import (
     show_message_box,
 )
 
-DEFAULT_WIDTH = 1280
-DEFAULT_HEIGHT = 820
-MIN_WIDTH = 980
-MIN_HEIGHT = 660
+# 首次启动窗口外框与官方启动器实测一致：1295×727（其客户区 1280×720，自绘边框）。
+# MoMoLauncher 保留系统原生标题栏（frameless spike 未通过，见 docs/desktop.md），
+# 因此 WebView 客户区约为 1280×690；首页在高度 ≤760 时启用紧凑排布。
+DEFAULT_WIDTH = 1295
+DEFAULT_HEIGHT = 727
+MIN_WIDTH = 996
+MIN_HEIGHT = 700
 STATE_FILE_NAME = "desktop-state.json"
 
 
@@ -552,7 +555,7 @@ class DesktopApp:
                 frameless=False,
                 hidden=self.autostart,
                 focus=not self.autostart,
-                background_color="#fbf7fb",
+                background_color="#100A1B",
                 js_api=DesktopJsApi(self),
                 text_select=True,
                 zoomable=False,

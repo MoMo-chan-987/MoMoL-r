@@ -1,0 +1,250 @@
+# -*- coding: utf-8 -*-
+"""Gate B/C UI refactor static QA: new shell, official frontend, fonts and native frame."""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WEBUI = ROOT / "momolauncher" / "webui"
+
+
+def _read(name: str) -> str:
+    return (WEBUI / name).read_text(encoding="utf-8")
+
+
+def _block(text: str, start: str, end: str) -> str:
+    return text[text.index(start):text.index(end, text.index(start))]
+
+
+class NewShellStaticTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.html = _read("index.html")
+        cls.js = _read("app.js")
+        cls.css = _read("ui.css")
+        cls.home = _read("home.js")
+        cls.official = _read("official.js")
+        cls.settings = _read("settings.js")
+        cls.shell = _read("shell.js")
+
+    def test_rail_has_five_icon_only_views_in_approved_order(self):
+        rail = _block(self.html, '<nav class="rail-nav"', "</nav>")
+        for name in ("home", "note", "dashboard", "shop", "settings"):
+            self.assertEqual(rail.count(f'data-view="{name}"'), 1)
+        self.assertEqual(
+            [rail.index(f'data-view="{name}"') for name in ("home", "note", "dashboard", "shop", "settings")],
+            sorted(rail.index(f'data-view="{name}"') for name in ("home", "note", "dashboard", "shop", "settings")),
+        )
+        self.assertNotIn("view-switch", self.html)
+        self.assertEqual(self.html.count("data-view-panel="), 5)
+        for view in ("home", "dashboard", "shop", "note", "settings"):
+            self.assertEqual(self.html.count(f'data-view-panel="{view}"'), 1)
+        self.assertIn('let activeView = "home";', self.js)
+        self.assertIn('const VIEW_ORDER = ["home", "note", "dashboard", "shop", "settings"];', self.js)
+
+    def test_initial_client_area_matches_official_launcher_1280x720_with_compact_layout(self):
+        app = (ROOT / "momolauncher" / "desktop" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("1295×727", app)
+        self.assertIn("@media (min-width: 1101px) and (max-height: 760px)", self.css)
+        self.assertIn("--news-card-w: 360px;", self.css)
+        self.assertIn("--hud-w: 214px;", self.css)
+        self.assertIn(".hud { padding: 8px 10px 9px; border-radius: 16px; }", self.css)
+
+    def test_home_is_launch_first_with_compact_hud_and_no_preview_or_topbar_actions(self):
+        home = _block(self.html, 'data-view-panel="home"', 'data-view-panel="dashboard"')
+        for needle in ('id="launchGameBtn"', 'id="launchGameLabel"', 'id="runBtn"', 'id="refreshBtn"', 'id="mmGearBtn"', 'id="mmHud"', 'id="mmDock"', 'id="mmNewsCard"', 'id="mmOnboarding"', 'id="mmLocalNote"'):
+            self.assertIn(needle, home)
+        self.assertNotIn('id="notePreview"', self.html)
+        self.assertNotIn("data-panel=\"note-preview\"", self.html)
+        self.assertNotIn("data-view-actions=", home)
+        self.assertNotIn("Ex_M 已就绪", home)
+        self.assertNotIn("启动后自动最小化", home)
+        self.assertIn("mmNewsCard", self.home)
+        self.assertIn("left-stack", self.html)
+        self.assertIn('id="mmGalleryBtn"', self.html)
+        self.assertIn('id="mmLogsBtn"', self.html)
+
+    def test_daily_tasks_and_legacy_settings_live_in_new_views_and_all_legacy_ids_survive(self):
+        checkin = _block(self.html, 'data-view-panel="dashboard"', 'data-view-panel="note"')
+        self.assertIn('id="dailyTasks"', checkin)
+        self.assertLess(checkin.index('id="accounts"'), checkin.index('id="dailyTasks"'))
+        self.assertLess(checkin.index('id="dailyTasks"'), checkin.index('id="taskButtons"'))
+        for needle in ('id="scheduleEnable"', 'id="scheduleTime"', 'id="scheduleJitter"', 'id="runOnStart"'):
+            self.assertIn(needle, checkin)
+        settings = _block(self.html, 'data-view-panel="settings"', 'id="mmAccountPop"')
+        for needle in ('id="desktopSettings"', 'id="desktopGamePath"', 'id="desktopSaveBtn"', 'id="desktopCloseBehavior"', 'id="desktopAutostart"', 'id="mmWindowSaveBtn"', 'id="devicePanel"', 'id="logs"', 'id="updatePanel"', 'id="updateBanner"'):
+            self.assertIn(needle, settings)
+        self.assertIn('id="updateBadgeBtn"', self.html)
+        for group in ("startup", "window", "official", "diagnostics", "about"):
+            self.assertIn(f'data-mm-settings-group="{group}"', settings)
+            self.assertIn(f'data-mm-group="{group}"', settings)
+        self.assertIn('id="notes"'.replace("notes", "noteRefreshBtn"), self.html)
+        self.assertNotIn("data-panel=\"desktop\"", self.html)
+        self.assertNotIn("data-panel=\"update\"", self.html)
+
+    def test_no_custom_window_chrome_after_frameless_fallback(self):
+        for needle in ("mmMinimizeBtn", "mmMaximizeBtn", "mmCloseWindowBtn", "window-controls", "frameless=True"):
+            self.assertNotIn(needle, self.html)
+        app = (ROOT / "momolauncher" / "desktop" / "app.py").read_text(encoding="utf-8")
+        self.assertIn("frameless=False", app)
+        self.assertRegex(app, r"DEFAULT_WIDTH\s*=\s*1295")
+        self.assertRegex(app, r"DEFAULT_HEIGHT\s*=\s*727")
+        self.assertRegex(app, r"MIN_WIDTH\s*=\s*996")
+        self.assertRegex(app, r"MIN_HEIGHT\s*=\s*700")
+        self.assertIn('background_color="#100A1B"', app)
+
+    def test_home_display_preferences_and_optional_onboarding_contract(self):
+        for needle in (
+            "momolauncher.displayAccount",
+            "momolauncher.displayRole",
+            "momolauncher.onboardingDismissed",
+            "data-mm-account-toggle",
+            "data-mm-select-role",
+            "data-mm-note-retry",
+            "data-mm-onboarding-dismiss",
+            "登录米游社账号",
+            "可选",
+            "game_path_valid",
+            "exm_available",
+        ):
+            self.assertIn(needle, self.home)
+        # 账号只用于展示选择；启动环境/路径不由展示账号决定。
+        self.assertIn("info.game_path_valid === true", self.home)
+        self.assertIn("info.exm_available !== false", self.home)
+
+    def test_official_frontend_uses_only_local_proxy_and_has_disabled_fallback(self):
+        for endpoint in (
+            '"/api/official/feed"',
+            '"/api/official/settings"',
+            '"/api/official/refresh"',
+            '"/api/official/cache/clear"',
+        ):
+            self.assertIn(endpoint, self.official)
+        self.assertNotIn("/api/official/media/", self.home + self.official)
+        self.assertIn("effective_background", self.official + self.home)
+        for needle in ("mmBrandStage", "mmLocalNote", "background_missing", "momo:official", "https://ys.mihoyo.com/main/news"):
+            self.assertIn(needle, self.html + self.home + self.official)
+        self.assertIn("role=\"switch\"", self.official)
+        self.assertIn("aria-pressed", self.official)
+
+    def test_news_card_uses_two_headlines_arrows_dots_pause_and_2x1_cover(self):
+        for needle in ('slice(0, 2)', 'data-mm-banner="prev"', 'data-mm-banner="next"', 'data-mm-banner="pause"', 'data-mm-news-tab'):
+            self.assertIn(needle, self.home)
+        self.assertIn(".banner-nav", self.css)
+        self.assertIn(".banner-dot", self.css)
+        self.assertIn(".banner-pause", self.css)
+        self.assertIn("aspect-ratio: 2 / 1", self.css)
+        self.assertIn("}, 5500);", self.home)
+
+    def test_activity_drawer_is_50_lines_escaped_and_accessible(self):
+        self.assertIn("slice(-50)", self.shell)
+        self.assertIn("preventDefault", self.shell)
+        self.assertIn('event.key === "Escape"', self.shell)
+        self.assertIn('event.key === "Tab"', self.shell)
+        self.assertIn("focusableIn", self.shell)
+        self.assertIn("replaceAll(\"&\", \"&amp;\")", self.shell)
+        for needle in ('id="mmDrawerLayer"', 'id="mmDrawerClose"', 'id="mmDrawerScrim"', 'id="mmCopyDrawerLogs"', 'aria-modal="true"', 'id="mmDrawerLogs"'):
+            self.assertIn(needle, self.html)
+        self.assertIn("momo:view", self.shell)
+
+    def test_font_is_smiley_only_and_license_is_bundled(self):
+        fonts = WEBUI / "assets" / "fonts"
+        names = sorted(path.name for path in fonts.iterdir() if path.is_file())
+        self.assertEqual(names, ["OFL-SmileySans.txt", "SmileySans-Oblique.ttf"])
+        self.assertGreater((fonts / "SmileySans-Oblique.ttf").stat().st_size, 1_000_000)
+        license_text = (fonts / "OFL-SmileySans.txt").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("SIL OPEN FONT LICENSE", license_text)
+        self.assertIn('font-family: "MoMo Display"', self.css)
+        self.assertIn('SmileySans-Oblique.ttf', self.css)
+        self.assertIn('Bahnschrift', self.css)
+        self.assertIn("--font: \"MoMo Display\"", self.css)
+
+    def test_home_hero_prefetches_blob_and_retries_slow_official_images(self):
+        for needle in (
+            "fetch(url, { cache: \"no-store\" })",
+            "URL.createObjectURL(blob)",
+            "scheduleHeroRetry",
+            "const delays = [1500, 3000, 6000, 10000, 20000, 30000]",
+            'brandStageCopy("loading")',
+            "MOMO · OFFICIAL STAGE",
+            "正在载入",
+            "mmBrandCopy",
+            "ui.heroRetryTimer || !ui.heroRequestedUrl",
+        ):
+            self.assertIn(needle, self.home, f"hero 加载/重试逻辑缺少 {needle}")
+        self.assertIn('id="mmBrandCopy"', self.html)
+        self.assertIn('id="mmBrandTitle"', self.html)
+        # 不再用一次 <img> 错误永久判定背景不可用
+        self.assertNotIn("img.src = bg.url;", self.home)
+
+    def test_first_run_official_defaults_are_enabled_and_latest_background(self):
+        from momolauncher.core.config import DEFAULT_CONFIG
+        self.assertEqual(DEFAULT_CONFIG.get("official"), {"enabled": True, "background": "auto"})
+        example = (ROOT / "config.example.yaml").read_text(encoding="utf-8")
+        self.assertIn("official:\n  enabled: true\n  background: auto", example)
+
+    def test_legacy_buttons_restored_padding_and_copy_is_lighter(self):
+        for needle in (
+            ".mm-view :where(button)",
+            "padding: 0 11px",
+            ".mm-view button.btn { display: inline-flex",
+            ".modal-overlay :where(button:not(.btn))",
+            ".mm-view :where(button.icon-only)",
+            ".mm-view .acc-add-card { width: 100%; min-height: 42px; border-style: dashed;",
+            ".mm-view .choice-button {",
+            "--text-2: #EEE8F8",
+            "--text-3: #D1C4E4",
+        ):
+            self.assertIn(needle, self.css, f"可读性/按钮修复缺少 {needle}")
+        # 原型重置按钮样式仍在，但旧按钮获得可读的 padding 与字号
+        self.assertIn("button { color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }", self.css)
+
+    def test_login_and_cloud_account_components_are_dark_theme_readable(self):
+        for needle in (
+            ".mm-view .inline-login {",
+            "background: var(--note-bg);",
+            ".mm-view .inline-login p { color: var(--text-2); }",
+            ".mm-view .qr-refresh-btn { display: block; width: 150px;",
+            ".mm-view .choice-toggle span,",
+            ".modal-overlay .choice-toggle span {",
+            "background: var(--input-bg);",
+            ".mm-view .choice-toggle input:checked + span,",
+        ):
+            self.assertIn(needle, self.css, f"登录/云游戏组件可读性样式缺少 {needle}")
+        self.assertIn("data-login-method-captcha", self.js)
+        self.assertIn("data-login-method-scan", self.js)
+        self.assertIn("data-toggle-cloud", self.js)
+
+    def test_daily_tasks_game_rows_and_bbs_progress_are_dark_theme(self):
+        for needle in (
+            ".mm-view .daily-item { background: rgba(238,222,255,.045); border-color: var(--line); color: var(--text-2); }",
+            ".mm-view .daily-reward { background: rgba(232,182,111,.13); border-color: rgba(232,182,111,.32); color: var(--accent-strong); }",
+            ".mm-view .daily-bbs-progress { background: rgba(238,222,255,.035); border-color: var(--line); }",
+            ".mm-view .daily-bar { background: rgba(255,255,255,.12); }",
+            ".mm-view .daily-bar-fill { background: var(--accent); }",
+            ".mm-view .daily-status.is-ok, .mm-view .daily-status.is-already { color: #A6E2CD; background: rgba(140,214,184,.11); border-color: transparent; }",
+            ".mm-view .daily-bbs-item-name, .mm-view .daily-forum-name { color: var(--text-1); }",
+            ".mm-view .daily-item-account { color: var(--text-3); }",
+        ):
+            self.assertIn(needle, self.css, f"今日任务深色可读性样式缺少 {needle}")
+
+    def test_cache_bust_covers_all_new_shell_assets(self):
+        web = (ROOT / "momolauncher" / "service" / "web.py").read_text(encoding="utf-8")
+        for asset in ("official.js", "home.js", "settings.js", "shell.js"):
+            self.assertIn(f'"{asset}"', web)
+        self.assertIn('for stylesheet in ("ui.css",)', web)
+
+    def test_privacy_docs_disclose_official_network_and_cache(self):
+        privacy = (ROOT / "docs" / "privacy.md").read_text(encoding="utf-8")
+        desktop = (ROOT / "docs" / "desktop.md").read_text(encoding="utf-8")
+        for needle in ("data/official-content/", "hyp-api.mihoyo.com", "不发送 Cookie", "64 MiB"):
+            self.assertIn(needle, privacy)
+        for needle in ("Gate B", "得意黑", "Smiley Sans", "OFL-1.1", "game_path_valid", "官方内容", "frameless"):
+            self.assertIn(needle, desktop)
+
+
+if __name__ == "__main__":
+    unittest.main()

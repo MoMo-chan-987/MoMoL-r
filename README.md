@@ -4,6 +4,10 @@
 
 本项目采用 MIT License。完整许可文本与版权声明见 [LICENSE](LICENSE)。
 
+## 第三方字体
+
+桌面界面使用得意黑 **Smiley Sans**（OFL-1.1），字体文件与许可全文位于 `momolauncher/webui/assets/fonts/`（随安装包一并分发）；项目不打包 MiSans、HarmonyOS Sans 或汉仪旗黑。数字/英文小字使用 Windows 系统自带的 Bahnschrift，缺失时回退到 Noto Sans SC / Microsoft YaHei。字体来源与调研见 `work/ui-refactor/FONT-RESEARCH.md`（仓库外文档，不随安装包分发）。
+
 ## 免责声明
 
 本项目为独立第三方工具，与任何游戏、平台或公司无关联；相关名称、商标与素材归其权利人所有。

@@ -5,10 +5,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>MoMoLauncher</title>
     <link rel="icon" href="/assets/momo-logo.png" />
-    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/ui.css" />
   </head>
-  <body>
+  <body class="theme-twilight">
     <svg aria-hidden="true" class="icon-sprite">
+      <symbol id="i-home" viewBox="0 0 24 24">
+        <path d="M4.5 10.4 12 4.2l7.5 6.2v8.1a1.2 1.2 0 0 1-1.2 1.2h-4.4v-5.5H10V19.7H5.7a1.2 1.2 0 0 1-1.2-1.2v-8.1Z"></path>
+      </symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24">
+        <rect x="4" y="5.4" width="16" height="15" rx="2.6"></rect>
+        <path d="M8 3.5v4M16 3.5v4M4 10h16M9.5 14.8l1.7 1.7 3.3-3.4"></path>
+      </symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24">
+        <path d="M4 7h7.2M15.7 7H20M4 12h2.3M10.8 12H20M4 17h7.2M15.7 17H20"></path>
+        <circle cx="13.5" cy="7" r="2.1"></circle><circle cx="8.6" cy="12" r="2.1"></circle><circle cx="13.5" cy="17" r="2.1"></circle>
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.2-5.5L4 8.7"></path><path d="M4 4.5v4.3h4.3M12 8.1v4.3l2.8 1.7"></path>
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.6"></rect><circle cx="8.4" cy="9.2" r="1.4"></circle>
+        <path d="m4.5 17 4.6-4.4 3.1 3 3.2-3 4.2 4"></path>
+      </symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"></path></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"></path></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"></path></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.2c.7 4.6 2.2 6.1 6.8 6.8-4.6.7-6.1 2.2-6.8 6.8-.7-4.6-2.2-6.1-6.8-6.8 4.6-.7 6.1-2.2 6.8-6.8Z"></path></symbol>
+
       <symbol id="arrow-down" viewBox="0 0 10 6">
         <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/>
       </symbol>
@@ -109,154 +132,101 @@
         <circle cx="12" cy="12" r="8.5"></circle>
         <path d="M12 11v5M12 7.8h.01"></path>
       </symbol>
-    </svg>
+          <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"></path></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"></path></symbol>
+      <symbol id="i-window" viewBox="0 0 24 24"><rect x="3.7" y="5" width="16.6" height="14" rx="2.4"></rect><path d="M3.9 9.3h16.2M8 5.2V3.2M16 5.2V3.2"></path></symbol>
+</svg>
 
-    <main class="shell">
-      <header class="topbar">
-        <div class="brand">
-          <span class="brand-mark">
-            <img src="/assets/momo-logo.png" alt="MoMoLauncher" />
-          </span>
-          <div class="brand-copy">
-            <h1>MoMoLauncher <span class="brand-sub">原神签到与便笺</span></h1>
-            <a class="repo-link" href="https://github.com/MoMo-chan-987/MoMoL-r" target="_blank" rel="noopener noreferrer" title="在 GitHub 打开 MoMoLauncher 项目">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 .297a12 12 0 0 0-3.795 23.388c.6.111.82-.26.82-.577v-2.23c-3.338.726-4.042-1.61-4.042-1.61-.546-1.385-1.332-1.754-1.332-1.754-1.09-.744.084-.729.084-.729 1.205.085 1.839 1.237 1.839 1.237 1.07 1.835 2.809 1.305 3.495.998.108-.776.418-1.305.762-1.605-2.665-.3-5.467-1.332-5.467-5.93 0-1.31.468-2.381 1.235-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.323 3.3 1.23a11.5 11.5 0 0 1 6.008 0c2.29-1.553 3.296-1.23 3.296-1.23.654 1.652.243 2.873.12 3.176.77.84 1.233 1.911 1.233 3.222 0 4.61-2.807 5.625-5.48 5.921.431.372.814 1.103.814 2.222v3.48c0 .32.216.694.825.576A12 12 0 0 0 12 .297Z"/>
-              </svg>
-              <span>github.com/MoMo-chan-987/MoMoL-r</span>
-            </a>
-          </div>
-        </div>
-        <div class="view-switch" role="tablist" aria-label="界面切换" data-active-view="dashboard">
-          <button
-            class="ghost is-active"
-            id="viewTabDashboard"
-            data-view="dashboard"
-            type="button"
-            role="tab"
-            aria-selected="true"
-            aria-controls="viewPanelDashboard"
-            title="签到控制台"
-          >
-            签到
-          </button>
-          <button
-            class="ghost"
-            id="viewTabShop"
-            data-view="shop"
-            type="button"
-            role="tab"
-            aria-selected="false"
-            aria-controls="viewPanelShop"
-            title="店铺商品兑换"
-          >
-            兑换
-          </button>
-          <button
-            class="ghost"
-            id="viewTabNote"
-            data-view="note"
-            type="button"
-            role="tab"
-            aria-selected="false"
-            aria-controls="viewPanelNote"
-            title="原神实时便笺 · 原粹树脂与洞天宝钱"
-          >
-            便笺
-          </button>
-        </div>
-        <div class="actions" data-view-actions="dashboard">
-          <button
-            class="accent update-badge-btn is-hidden"
-            id="updateBadgeBtn"
-            type="button"
-            title="发现新版本，点击查看更新"
-          >
-            <svg><use href="#i-download"></use></svg>
-            <span id="updateBadgeText">有新版本</span>
-          </button>
-          <button class="ghost" id="refreshBtn" type="button" title="刷新">
-            <svg><use href="#i-refresh"></use></svg>
-            <span>刷新</span>
-          </button>
-          <button class="primary" id="runBtn" type="button" title="立即执行">
-            <svg><use href="#i-play"></use></svg>
-            <span>立即执行</span>
-          </button>
-          <button
-            class="primary launch-game-btn"
-            id="launchGameBtn"
-            type="button"
-            title="正在读取桌面环境…"
-            disabled
-          >
-            <svg><use href="#i-play"></use></svg>
-            <span id="launchGameLabel">启动原神</span>
-          </button>
-        </div>
-        <div class="actions is-hidden" data-view-actions="note">
-          <button
-            class="primary"
-            id="noteRefreshBtn"
-            type="button"
-            title="重新查询实时便笺"
-            aria-controls="noteContent"
-          >
-            <svg><use href="#i-refresh"></use></svg>
-            <span id="noteRefreshLabel">刷新便笺</span>
+    <div class="app" id="mmApp">
+
+    <aside class="rail" aria-label="侧栏">
+      <button class="brand" type="button" data-view="home" aria-label="MoMoLauncher 启动台">
+        <span class="brand-halo"><img src="/assets/momo-logo.png" alt=""></span>
+      </button>
+      <nav class="rail-nav" aria-label="主导航">
+        <button class="rail-item" type="button" data-view="home" data-tip="启动" aria-label="启动"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-home"></use></svg></button>
+        <button class="rail-item" type="button" data-view="note" data-tip="便笺" aria-label="便笺"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"></use></svg></button>
+        <button class="rail-item" type="button" data-view="dashboard" data-tip="签到" aria-label="签到"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-calendar"></use></svg></button>
+        <button class="rail-item" type="button" data-view="shop" data-tip="兑换" aria-label="兑换"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-teapot"></use></svg></button>
+        <button class="rail-item" type="button" data-view="settings" data-tip="设置" aria-label="设置"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"></use></svg></button>
+      </nav>
+      <div class="rail-bottom">
+        <button class="rail-tool" id="mmLogsBtn" type="button" data-tip="活动记录" aria-label="打开活动记录" title="活动记录"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-history"></use></svg></button>
+        <button class="rail-avatar" id="mmAvatarBtn" type="button" data-tip="当前账号" aria-label="切换当前展示账号" title="当前账号">
+          <span class="avatar-ring"><img id="mmAvatarImg" src="/assets/momo-avatar.png" alt=""></span>
+          <span class="presence" id="mmPresence"></span>
+        </button>
+      </div>
+    </aside>
+      <div class="stage">
+
+      <header class="titlebar">
+        <div class="titlebar-title"><span class="tb-mark"></span><span id="mmPageTitle">启动台</span></div>
+        <div class="titlebar-actions">
+          <button class="tb-icon" id="mmGalleryBtn" type="button" aria-label="更换官方背景" title="更换官方背景"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-image"></use></svg></button>
+          <button class="tb-icon update-badge-btn is-hidden" id="updateBadgeBtn" type="button" aria-label="发现新版本" title="发现新版本">
+            <svg class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"></use></svg>
+            <span id="updateBadgeText" class="mm-sr-only">新版本</span>
+            <span class="update-dot" aria-hidden="true"></span>
           </button>
         </div>
       </header>
 
-      <div class="update-banner is-hidden" id="updateBanner" role="status" aria-live="polite">
-        <div class="update-banner-main">
-          <span class="update-banner-icon" aria-hidden="true">
-            <svg><use href="#i-download"></use></svg>
-          </span>
-          <div class="update-banner-copy">
-            <div class="update-banner-title">
-              <strong id="updateBannerTitle">发现新版本</strong>
+      <section class="view view-home" id="mmHome" data-view-panel="home" aria-label="启动台">
+        <div class="hero">
+          <img class="hero-art" id="mmHeroArt" alt="原神官方活动主视觉" hidden>
+          <div class="brand-stage" id="mmBrandStage" aria-label="本地品牌舞台" hidden>
+            <div class="bs-glow bs-glow-a"></div><div class="bs-glow bs-glow-b"></div>
+            <div class="bs-rings" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="bs-word" aria-hidden="true">MOMO</div>
+            <div class="bs-copy"><span class="eyebrow" id="mmBrandEyebrow">MOMO · LOCAL STAGE</span><h1 id="mmBrandTitle">今晚，也去<br><em>提瓦特</em>看看吧。</h1><p id="mmBrandCopy">官方内容暂时不可用，或已在设置中关闭。这是 MoMo 自己的舞台。</p></div>
+            <img class="bs-mascot" src="/assets/momo-avatar.png" alt="">
+          </div>
+          <div class="hero-scrim" id="mmHeroScrim" hidden></div>
+          <div class="home-overlay">
+            <div class="left-stack">
+              <article class="news-card-v3" id="mmNewsCard" aria-label="官方资讯"></article>
+              <article class="onboarding-card" id="mmOnboarding" aria-label="启动准备" hidden></article>
+              <article class="local-note" id="mmLocalNote" aria-label="本地品牌舞台" hidden>
+                <span class="ln-icon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-image"></use></svg></span>
+                <div class="ln-copy"><strong>本地品牌舞台</strong><span>未加载官方 KV / 资讯；可在设置中重新启用官方内容。</span></div>
+                <button class="btn ghost" type="button" data-mm-settings="official">去设置</button>
+              </article>
+              <div class="stack-row">
+                <aside class="hud" id="mmHud" aria-label="今日速览"></aside>
+                <div class="action-dock-v" id="mmDock" aria-label="今日状态与快捷操作">
+                  <div class="dock-status-v">
+                    <div class="dock-row"><span class="dock-label"><span class="status-dot" id="mmSigninDot"></span>今日签到</span><strong id="mmSigninState">待执行</strong></div>
+                    <div class="dock-row"><span class="dock-label"><span class="status-dot is-lav"></span>任务</span><strong id="mmTaskState">尚未执行</strong></div>
+                  </div>
+                  <div class="dock-rule-v" aria-hidden="true"></div>
+                  <div class="dock-actions-v">
+                    <button class="dock-action prime" id="runBtn" type="button" title="立即签到"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"></use></svg>立即签到</button>
+                    <div class="dock-action-row">
+                      <button class="dock-action" id="refreshBtn" type="button" title="刷新便笺"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"></use></svg>刷新便笺</button>
+                      <button class="dock-action icon-only" id="mmGearBtn" type="button" aria-label="打开设置" title="打开设置"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"></use></svg></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <p class="update-banner-desc" id="updateBannerDesc"></p>
+            <div class="launch-area">
+              <button class="launch-btn primary launch-game-btn" id="launchGameBtn" type="button" title="正在读取桌面环境…" aria-label="启动原神" disabled>
+                <span class="launch-ic"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"></use></svg></span>
+                <span class="launch-label" id="launchGameLabel">正在检查环境…</span>
+              </button>
+            </div>
           </div>
         </div>
-        <div class="update-banner-actions">
-          <button class="primary is-hidden" id="updateBannerInstallBtn" type="button" data-update-action="install">一键更新</button>
-          <button class="primary" id="updateBannerDownloadBtn" type="button" data-update-action="download">前往下载</button>
-          <button class="ghost icon-only" type="button" data-update-action="dismiss-banner" title="本次暂不提醒">
-            <svg><use href="#i-x"></use></svg>
-          </button>
+      </section>
+
+      <section class="view mm-view mm-checkin is-hidden" id="viewPanelDashboard" data-view-panel="dashboard" aria-label="签到">
+        <div class="mm-page-head">
+          <div><div class="eyebrow">CHECK-IN</div><h1>签到</h1><p>账号、今日任务与每日调度；首页的「立即签到」会执行全部已启用账号和任务。</p></div>
+          <button class="btn primary" id="mmCheckinRunBtn" type="button"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"></use></svg>立即签到</button>
         </div>
-      </div>
-
-      <section
-        class="view-panel"
-        id="viewPanelDashboard"
-        data-view-panel="dashboard"
-        role="tabpanel"
-        aria-labelledby="viewTabDashboard"
-      >
-        <section class="status-grid" aria-label="运行状态">
-          <div class="metric">
-            <span>账号</span>
-            <strong id="accountMetric">-</strong>
-          </div>
-          <div class="metric">
-            <span>自动调度</span>
-            <strong id="scheduleMetric">-</strong>
-          </div>
-          <div class="metric">
-            <span>下次执行</span>
-            <strong id="nextRun">-</strong>
-          </div>
-          <div class="metric">
-            <span>最近结果</span>
-            <strong id="lastResult">-</strong>
-          </div>
-        </section>
-
-        <section class="app-layout">
-          <div class="config-column">
+        <div class="mm-checkin-grid">
+          <div class="mm-checkin-main">
             <details class="panel" data-panel="accounts" open>
               <summary>
                 <span>
@@ -267,30 +237,12 @@
               </summary>
               <div id="accounts"></div>
             </details>
-
-            <details class="panel note-preview-panel" data-panel="note-preview" open>
-              <summary>
-                <span>
-                  <strong>便笺预览</strong>
-                  <small>原粹树脂与洞天财瓮</small>
-                </span>
-                <span class="disclosure" aria-hidden="true"></span>
-              </summary>
-              <div
-                class="note-preview"
-                id="notePreview"
-                role="region"
-                aria-label="便笺预览"
-                aria-busy="false"
-              ></div>
-              <section
+            <section
                 class="daily-tasks is-hidden"
                 id="dailyTasks"
                 role="region"
                 aria-label="今日任务"
               ></section>
-            </details>
-
             <details class="panel" data-panel="tasks" open>
               <summary>
                 <span>
@@ -301,7 +253,8 @@
               </summary>
               <div class="choice-buttons task-buttons" id="taskButtons"></div>
             </details>
-
+          </div>
+          <aside class="mm-checkin-side">
             <details class="panel" data-panel="schedule">
               <summary>
                 <span>
@@ -339,152 +292,88 @@
                 </span>
               </label>
             </details>
-
-            <details class="panel desktop-panel" data-panel="desktop" open>
-              <summary>
-                <span>
-                  <strong>桌面设置</strong>
-                  <small>关闭行为、开机自启与原神路径</small>
-                </span>
-                <span class="disclosure" aria-hidden="true"></span>
-              </summary>
-              <div id="desktopSettings" class="desktop-settings" aria-busy="true">
-                <div class="desktop-facts" id="desktopFacts" aria-live="polite"></div>
-                <div class="form-grid compact desktop-form">
-                  <label>
-                    <span>关闭窗口时</span>
-                    <div class="select-wrapper">
-                      <select id="desktopCloseBehavior" aria-label="关闭窗口时的行为" disabled>
-                        <option value="minimize_to_taskbar">最小化到任务栏（默认）</option>
-                        <option value="minimize_to_tray">最小化到系统托盘</option>
-                        <option value="exit">直接退出程序</option>
-                      </select>
-                      <svg class="select-arrow" width="12" height="8" aria-hidden="true">
-                        <use href="#arrow-down" />
-                      </svg>
-                    </div>
-                  </label>
-                  <label class="check-row desktop-autostart">
-                    <input id="desktopAutostart" type="checkbox" disabled />
-                    <span>
-                      开机自启动
-                      <small id="desktopAutostartHint">安装版可用</small>
-                    </span>
-                  </label>
-                  <label>
-                    <span>原神游戏路径</span>
-                    <input
-                      id="desktopGamePath"
-                      type="text"
-                      spellcheck="false"
-                      autocomplete="off"
-                      placeholder="例如：D:\Genshin Impact\YuanShen.exe"
-                      disabled
-                    />
-                    <small class="desktop-hint">
-                      保存后会写入 Ex_M 的 <code>gamepath</code>，其余启动参数保持不变；路径必须指向存在的
-                      YuanShen.exe。
-                    </small>
-                  </label>
-                </div>
-                <p class="desktop-exm-note" id="desktopExmState">正在读取 Ex_M 状态…</p>
-                <div class="desktop-exm-options" id="desktopExmOptions" role="group" aria-labelledby="desktopExmOptionsTitle">
-                  <div class="desktop-exm-options-head">
-                    <strong id="desktopExmOptionsTitle">Ex_M 启动选项</strong>
-                    <span>写入 <code>Release/config</code></span>
-                  </div>
-                  <div class="form-grid compact desktop-exm-grid">
-                    <label>
-                      <span>帧率上限 <code>fpsvalue</code></span>
-                      <input
-                        id="desktopExmFps"
-                        type="number"
-                        min="1"
-                        max="1000"
-                        step="1"
-                        inputmode="numeric"
-                        placeholder="未设置"
-                        aria-label="Ex_M 帧率上限 fpsvalue"
-                        disabled
-                      />
-                      <small class="desktop-hint">单位 FPS，建议按显示器刷新率填写（如 60 / 120 / 144 / 240）；具体支持范围以 Ex_M 版本为准。</small>
-                    </label>
-                    <div class="desktop-exm-switches">
-                      <label class="check-row desktop-exm-toggle">
-                        <input id="desktopExmNdither" type="checkbox" aria-label="Ex_M 去除虚化 ndither" disabled />
-                        <span>
-                          去除虚化 <code>ndither</code>
-                          <small>1 = 完全去除虚化，0 = 保留默认虚化</small>
-                        </span>
-                      </label>
-                      <label class="check-row desktop-exm-toggle">
-                        <input id="desktopExmHideuid" type="checkbox" aria-label="Ex_M 隐藏 UID hideuid" disabled />
-                        <span>
-                          隐藏 UID <code>hideuid</code>
-                          <small>隐藏 = 1，显示 = 0（隐藏范围以 Ex_M 版本为准）</small>
-                        </span>
-                      </label>
-                    </div>
-                  </div>
-                  <p class="desktop-exm-options-note" id="desktopExmOptionsHint">正在读取 Ex_M 选项…</p>
-                </div>
-                <p class="desktop-status is-hidden" id="desktopStatus" role="status" aria-live="polite"></p>
-                <div class="desktop-actions">
-                  <button class="ghost" id="desktopRetryBtn" type="button" title="重新读取桌面设置">
-                    <svg><use href="#i-refresh"></use></svg>
-                    <span>重新读取</span>
-                  </button>
-                  <button class="primary" id="desktopSaveBtn" type="button" title="保存桌面设置" disabled>
-                    <svg><use href="#i-save"></use></svg>
-                    <span id="desktopSaveLabel">保存桌面设置</span>
-                  </button>
-                </div>
-              </div>
-            </details>
-
-            <details class="panel" data-panel="device">
-              <summary>
-                <span>
-                  <strong>设备信息</strong>
-                  <small>device_id / device_fp 与真机导入</small>
-                </span>
-                <span class="disclosure" aria-hidden="true"></span>
-              </summary>
-              <div id="devicePanel" class="device-panel"></div>
-            </details>
-
-            <details class="panel" data-panel="update">
-              <summary>
-                <span>
-                  <strong>版本更新</strong>
-                  <small id="updateSummaryNote">检测 GitHub Release 新版本并提示下载</small>
-                </span>
-                <span class="disclosure" aria-hidden="true"></span>
-              </summary>
-              <div id="updatePanel" class="update-panel"></div>
-            </details>
-          </div>
-
-          <aside class="side-column">
-            <article class="panel log-panel">
-              <div class="panel-head">
-                <div>
-                  <h2>日志</h2>
-                  <p>最近记录</p>
-                </div>
-              </div>
-              <pre id="logs" class="logs"></pre>
-            </article>
           </aside>
-        </section>
+        </div>
       </section>
+<section
+        class="view mm-view mm-note note-view is-hidden"
+        id="viewPanelNote"
+        data-view-panel="note"
+      >
+        <div class="mm-note-tools">
+          <button class="primary" id="noteRefreshBtn" type="button" title="重新查询实时便笺" aria-controls="noteContent">
+            <svg><use href="#i-refresh"></use></svg>
+            <span id="noteRefreshLabel">刷新便笺</span>
+          </button>
+        </div>
+        <div class="note-layout">
+          <section class="note-overview" aria-labelledby="noteOverviewTitle">
+            <div class="note-overview-copy">
+              <span class="note-overview-mark" aria-hidden="true">
+                <svg><use href="#i-note"></use></svg>
+              </span>
+              <div class="note-overview-text">
+                <p class="note-eyebrow">原神 · 实时便笺</p>
+                <h2 id="noteOverviewTitle">提瓦特今日便笺</h2>
+                <p class="note-overview-desc">
+                  原粹树脂与洞天宝钱恢复到哪了？按账号和角色整理，回满倒计时每秒更新。
+                </p>
+              </div>
+            </div>
+            <dl class="note-summary" aria-label="便笺概览数据">
+              <div class="note-summary-item">
+                <dt>原神角色</dt>
+                <dd>
+                  <strong id="noteSummaryRoles">-</strong>
+                  <small id="noteSummaryRolesHint">等待查询</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>下次回满</dt>
+                <dd>
+                  <strong id="noteSummaryNext">-</strong>
+                  <small id="noteSummaryNextHint">等待查询</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>最近查询</dt>
+                <dd>
+                  <strong id="noteSummaryQueried">-</strong>
+                  <small id="noteSummaryQueriedHint">本地时间</small>
+                </dd>
+              </div>
+              <div class="note-summary-item">
+                <dt>待处理提示</dt>
+                <dd>
+                  <strong id="noteSummaryIssues">-</strong>
+                  <small id="noteSummaryIssuesHint">等待查询</small>
+                </dd>
+              </div>
+            </dl>
+          </section>
 
-      <section
-        class="view-panel shop-view is-hidden"
+          <div class="note-content" id="noteContent" aria-busy="false"></div>
+
+          <p class="note-footnote">
+            <svg aria-hidden="true"><use href="#i-info"></use></svg>
+            <span>
+              数据来自米游社实时便笺接口，仅作只读查询，不会执行任何游戏内操作。数值为查询时的快照，
+              回满倒计时每秒按查询结果推算；需要最新数值时请点击「刷新便笺」。
+            </span>
+          </p>
+          <p
+            class="note-sr-only"
+            id="noteAnnouncer"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          ></p>
+        </div>
+      </section>
+<section
+        class="view mm-view mm-shop shop-view is-hidden"
         id="viewPanelShop"
         data-view-panel="shop"
-        role="tabpanel"
-        aria-labelledby="viewTabShop"
       >
         <section class="status-grid shop-status" aria-label="商品兑换状态">
           <div class="metric">
@@ -624,81 +513,158 @@
         </section>
       </section>
 
-      <section
-        class="view-panel note-view is-hidden"
-        id="viewPanelNote"
-        data-view-panel="note"
-        role="tabpanel"
-        aria-labelledby="viewTabNote"
-      >
-        <div class="note-layout">
-          <section class="note-overview" aria-labelledby="noteOverviewTitle">
-            <div class="note-overview-copy">
-              <span class="note-overview-mark" aria-hidden="true">
-                <svg><use href="#i-note"></use></svg>
-              </span>
-              <div class="note-overview-text">
-                <p class="note-eyebrow">原神 · 实时便笺</p>
-                <h2 id="noteOverviewTitle">提瓦特今日便笺</h2>
-                <p class="note-overview-desc">
-                  原粹树脂与洞天宝钱恢复到哪了？按账号和角色整理，回满倒计时每秒更新。
-                </p>
+      <section class="view view-settings is-hidden" id="mmSettings" data-view-panel="settings" aria-label="设置">
+        <div class="settings-head">
+          <div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p>启动、外观、官方内容与诊断，都在这里。</p></div>
+          <span class="version-chip" id="mmVersionChip">v12251</span>
+        </div>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="设置分组">
+            <button class="settings-nav-item" type="button" data-mm-settings-group="startup"><span class="sn-icon"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"></use></svg></span><span><strong>启动与游戏</strong><small>路径 · Ex_M</small></span></button>
+            <button class="settings-nav-item" type="button" data-mm-settings-group="window"><span class="sn-icon"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-window"></use></svg></span><span><strong>窗口与托盘</strong><small>关闭行为 · 自启</small></span></button>
+            <button class="settings-nav-item is-active" type="button" data-mm-settings-group="official"><span class="sn-icon"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-image"></use></svg></span><span><strong>官方内容</strong><small>KV · 资讯 · 缓存</small></span></button>
+            <button class="settings-nav-item" type="button" data-mm-settings-group="diagnostics"><span class="sn-icon"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"></use></svg></span><span><strong>设备与诊断</strong><small>设备 · 日志</small></span></button>
+            <button class="settings-nav-item" type="button" data-mm-settings-group="about"><span class="sn-icon"><svg class="ic" width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"></use></svg></span><span><strong>更新与关于</strong><small>版本 · 仓库</small></span></button>
+          </nav>
+          <div class="settings-content">
+
+            <section class="settings-group" data-mm-group="startup" hidden>
+              <div class="group-head"><div><div class="eyebrow">STARTUP &amp; GAME</div><h2>启动与游戏</h2><p>Ex_M 启动前读取的本地配置。</p></div><span class="pill" id="mmStartupPill">读取中</span></div>
+              <div class="set-card">
+                <div class="set-block">
+                  <div class="set-label">原神游戏路径</div>
+                  <p class="set-hint">YuanShen.exe 的完整路径；保存后会同步写入 Ex_M config 的 gamepath。</p>
+                  <div class="field-row"><input id="desktopGamePath" class="input" type="text" spellcheck="false" autocomplete="off" placeholder="例如：D:\Genshin Impact\YuanShen.exe" disabled></div>
+                  <div id="desktopSettings" class="desktop-settings" aria-busy="true">
+                    <div class="desktop-facts" id="desktopFacts" aria-live="polite"></div>
+                    <div class="desktop-exm-options" id="desktopExmOptions" role="group" aria-labelledby="desktopExmOptionsTitle">
+                      <div class="desktop-exm-options-head"><strong id="desktopExmOptionsTitle">Ex_M 启动选项</strong><span>写入 <code>Release/config</code></span></div>
+                      <div class="form-grid compact desktop-exm-grid">
+                        <label>
+                          <span>帧率上限 <code>fpsvalue</code></span>
+                          <input id="desktopExmFps" type="number" min="1" max="1000" step="1" inputmode="numeric" placeholder="未设置" aria-label="Ex_M 帧率上限 fpsvalue" disabled>
+                          <small class="desktop-hint">1–1000 的整数；建议 60 / 120 / 144 / 240。</small>
+                        </label>
+                        <div class="desktop-exm-switches">
+                          <label class="check-row desktop-exm-toggle"><input id="desktopExmNdither" type="checkbox" aria-label="Ex_M 去除虚化 ndither" disabled><span>去除虚化 <code>ndither</code><small>1 = 完全去除虚化，0 = 保留默认虚化</small></span></label>
+                          <label class="check-row desktop-exm-toggle"><input id="desktopExmHideuid" type="checkbox" aria-label="Ex_M 隐藏 UID hideuid" disabled><span>隐藏 UID <code>hideuid</code><small>隐藏 = 1，显示 = 0（隐藏范围以 Ex_M 版本为准）</small></span></label>
+                        </div>
+                      </div>
+                      <p class="desktop-exm-options-note" id="desktopExmOptionsHint">正在读取 Ex_M 选项…</p>
+                    </div>
+                    <p class="desktop-exm-note" id="desktopExmState">正在读取 Ex_M 状态…</p>
+                    <p class="desktop-status is-hidden" id="desktopStatus" role="status" aria-live="polite"></p>
+                    <div class="desktop-actions">
+                      <button class="btn ghost" id="desktopRetryBtn" type="button" title="重新读取桌面设置"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"></use></svg>重新读取</button>
+                      <button class="btn primary" id="desktopSaveBtn" type="button" title="保存桌面设置" disabled><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-save"></use></svg><span id="desktopSaveLabel">保存桌面设置</span></button>
+                    </div>
+                  </div>
+                </div>
               </div>
+            </section>
+
+            <section class="settings-group" data-mm-group="window" hidden>
+              <div class="group-head"><div><div class="eyebrow">WINDOW &amp; TRAY</div><h2>窗口与托盘</h2><p>关闭窗口时做什么，以及开机后的启动方式。</p></div></div>
+              <div class="set-card">
+                <div class="set-row">
+                  <div><div class="set-label">关闭窗口时</div><div class="set-hint">选择最小化后程序仍在后台运行，每日调度继续。</div></div>
+                  <div class="select-wrapper">
+                    <select id="desktopCloseBehavior" class="select" aria-label="关闭窗口时的行为" disabled>
+                      <option value="minimize_to_taskbar">最小化到任务栏（默认）</option>
+                      <option value="minimize_to_tray">最小化到系统托盘</option>
+                      <option value="exit">直接退出程序</option>
+                    </select>
+                    <svg class="select-arrow" width="12" height="8" aria-hidden="true"><use href="#arrow-down"></use></svg>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <div><div class="set-label">开机自启动</div><div class="set-hint" id="desktopAutostartHint">安装版可用</div></div>
+                  <label class="mm-check-inline"><input id="desktopAutostart" type="checkbox" disabled aria-label="开机自启动"><span>登录 Windows 后自动启动</span></label>
+                </div>
+                <div class="set-actions"><span class="muted">窗口大小与位置会在改动后自动恢复；最小尺寸 980×660。</span><button class="btn primary" id="mmWindowSaveBtn" type="button">保存窗口设置</button></div>
+              </div>
+            </section>
+
+            <section class="settings-group" data-mm-group="official">
+              <div class="group-head"><div><div class="eyebrow">OFFICIAL CONTENT</div><h2>官方内容</h2><p>背景、活动横幅与官方资讯只在运行时从官方公开接口读取；素材不随安装包分发，图片只在本机缓存。</p></div><span class="pill" id="mmOfficialPill">读取中</span></div>
+              <div class="set-card">
+                <div id="mmOfficialSettings"><p class="set-hint">正在读取官方内容状态…</p></div>
+              </div>
+            </section>
+
+            <section class="settings-group" data-mm-group="diagnostics" hidden>
+              <div class="group-head"><div><div class="eyebrow">DEVICE &amp; DIAGNOSTICS</div><h2>设备与诊断</h2><p>设备指纹与最近日志；出问题时先看这里。</p></div><span class="pill">仅本机</span></div>
+              <div class="set-card">
+                <div class="set-block">
+                  <div class="set-label">设备信息</div>
+                  <p class="set-hint">device_id / device_fp 与真机导入。</p>
+                  <div id="devicePanel" class="device-panel"></div>
+                </div>
+                <div class="set-block">
+                  <div class="inline-between"><div><div class="set-label">最近日志</div><p class="set-hint">完整日志可在侧栏底部「活动记录」抽屉查看最近 50 行；分享前请脱敏。</p></div><button class="btn ghost" id="mmCopyLogsBtn" type="button">复制日志</button></div>
+                  <pre id="logs" class="logs mm-logs"></pre>
+                </div>
+              </div>
+            </section>
+            <section class="settings-group" data-mm-group="about" hidden>
+              <div class="group-head"><div><div class="eyebrow">UPDATE &amp; ABOUT</div><h2>更新与关于</h2><p class="set-hint" id="updateSummaryNote">检测 GitHub Release 新版本并提示下载</p></div></div>
+              <div class="set-card">
+      <div class="update-banner is-hidden" id="updateBanner" role="status" aria-live="polite">
+        <div class="update-banner-main">
+          <span class="update-banner-icon" aria-hidden="true">
+            <svg><use href="#i-download"></use></svg>
+          </span>
+          <div class="update-banner-copy">
+            <div class="update-banner-title">
+              <strong id="updateBannerTitle">发现新版本</strong>
             </div>
-            <dl class="note-summary" aria-label="便笺概览数据">
-              <div class="note-summary-item">
-                <dt>原神角色</dt>
-                <dd>
-                  <strong id="noteSummaryRoles">-</strong>
-                  <small id="noteSummaryRolesHint">等待查询</small>
-                </dd>
+            <p class="update-banner-desc" id="updateBannerDesc"></p>
+          </div>
+        </div>
+        <div class="update-banner-actions">
+          <button class="primary is-hidden" id="updateBannerInstallBtn" type="button" data-update-action="install">一键更新</button>
+          <button class="primary" id="updateBannerDownloadBtn" type="button" data-update-action="download">前往下载</button>
+          <button class="ghost icon-only" type="button" data-update-action="dismiss-banner" title="本次暂不提醒">
+            <svg><use href="#i-x"></use></svg>
+          </button>
+        </div>
+      </div>
+                <div id="updatePanel" class="update-panel"></div>
+                <div class="source-note"><span><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"></use></svg></span><p><strong>关于</strong>　MoMoLauncher 是非官方的原神桌面启动器；与米哈游、HoYoverse 无关联。官方素材版权归米哈游所有，本工具仅做运行时展示与跳转。</p></div>
+                <div class="set-row"><div><div class="set-label">项目与反馈</div><div class="set-hint">源码与 Release 在 GitHub 公开仓库。</div></div><a class="repo-link" href="https://github.com/MoMo-chan-987/MoMoL-r" target="_blank" rel="noopener noreferrer">打开仓库<svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow"></use></svg></a></div>
               </div>
-              <div class="note-summary-item">
-                <dt>下次回满</dt>
-                <dd>
-                  <strong id="noteSummaryNext">-</strong>
-                  <small id="noteSummaryNextHint">等待查询</small>
-                </dd>
-              </div>
-              <div class="note-summary-item">
-                <dt>最近查询</dt>
-                <dd>
-                  <strong id="noteSummaryQueried">-</strong>
-                  <small id="noteSummaryQueriedHint">本地时间</small>
-                </dd>
-              </div>
-              <div class="note-summary-item">
-                <dt>待处理提示</dt>
-                <dd>
-                  <strong id="noteSummaryIssues">-</strong>
-                  <small id="noteSummaryIssuesHint">等待查询</small>
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <div class="note-content" id="noteContent" aria-busy="false"></div>
-
-          <p class="note-footnote">
-            <svg aria-hidden="true"><use href="#i-info"></use></svg>
-            <span>
-              数据来自米游社实时便笺接口，仅作只读查询，不会执行任何游戏内操作。数值为查询时的快照，
-              回满倒计时每秒按查询结果推算；需要最新数值时请点击「刷新便笺」。
-            </span>
-          </p>
-          <p
-            class="note-sr-only"
-            id="noteAnnouncer"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          ></p>
+            </section>
+          </div>
         </div>
       </section>
-    </main>
+
+      <div class="account-pop" id="mmAccountPop" role="dialog" aria-label="切换当前展示账号" hidden></div>
+      <div class="modal-layer" id="mmGalleryLayer" role="presentation" hidden>
+        <button class="modal-scrim" id="mmGalleryScrim" type="button" aria-label="关闭背景画廊"></button>
+        <div class="dialog gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="mmGalleryTitle">
+          <div class="dialog-head"><div><div class="eyebrow">OFFICIAL BACKGROUND</div><h2 id="mmGalleryTitle">更换官方背景</h2><p>从当前官方公开的 4 张静态图中选择；视频只取其封面，不加载视频。</p></div><button class="icon-btn" id="mmGalleryClose" type="button" aria-label="关闭"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+          <div class="gallery-grid" id="mmGalleryGrid"></div>
+          <div class="dialog-foot"><span class="muted"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"></use></svg>仅本机缓存，不随安装包分发</span><div class="btn-row"><button class="btn ghost" id="mmGalleryAuto" type="button">跟随官方最新</button><button class="btn primary" id="mmGalleryApply" type="button">应用背景</button></div></div>
+        </div>
+      </div>
+      <div class="drawer-layer" id="mmDrawerLayer" hidden>
+        <button class="drawer-scrim" id="mmDrawerScrim" type="button" aria-label="关闭活动记录"></button>
+        <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="mmDrawerTitle">
+          <div class="drawer-head"><div><div class="eyebrow">ACTIVITY</div><h2 id="mmDrawerTitle">活动记录</h2><p>最近 50 行本机操作与任务日志。</p></div><button class="icon-btn" id="mmDrawerClose" type="button" aria-label="关闭"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg></button></div>
+          <div class="drawer-tools"><span class="log-dot"></span><span>最近日志</span><button class="text-btn" id="mmCopyDrawerLogs" type="button"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"></use></svg>复制</button></div>
+          <div class="drawer-logs" id="mmDrawerLogs"></div>
+          <div class="drawer-foot"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-info"></use></svg>日志可能包含账号名与 UID，分享前请脱敏。</div>
+        </aside>
+      </div>
+      </div>
+    </div>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="/shop.js"></script>
     <script src="/app.js"></script>
+    <script src="/official.js"></script>
+    <script src="/home.js"></script>
+    <script src="/settings.js"></script>
+    <script src="/shell.js"></script>
   </body>
 </html>

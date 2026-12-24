@@ -515,6 +515,7 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
     close_behavior = str(desktop.get("close_behavior") or "") if isinstance(desktop, Mapping) else ""
     if close_behavior not in CLOSE_BEHAVIOR_VALUES:
         close_behavior = CLOSE_BEHAVIOR_DEFAULT
+    game_path = effective_game_path(config)
     return {
         "local": bool(local),
         "desktop_mode": desktop_mode(),
@@ -525,7 +526,8 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
         "close_behavior_options": [dict(item) for item in CLOSE_BEHAVIOR_OPTIONS],
         "autostart": autostart_enabled(config),
         "autostart_supported": autostart_supported(),
-        "game_path": effective_game_path(config),
+        "game_path": game_path,
+        "game_path_valid": is_valid_game_exe(game_path),
         "exm_available": release_dir is not None,
         "exm_loader": EXM_LOADER_NAME,
         "exm_config_available": config_exists,
