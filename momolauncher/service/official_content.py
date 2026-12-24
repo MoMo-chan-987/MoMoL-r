@@ -148,6 +148,16 @@ def validate_media_url(url: Any) -> str:
     return text
 
 
+def official_link(value: Any) -> str:
+    """活动/新闻跳转链接：只接受官方 https 地址；缺失或非官方链接一律留空。"""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        return validate_official_url(value)
+    except OfficialContentError:
+        return ""
+
+
 def _normalize_content_type(value: Any) -> str:
     return str(value or "").split(";", 1)[0].strip().lower()
 
@@ -256,7 +266,12 @@ class OfficialContent:
             cache_dir = self._cache_dir(config)
             cache = self._read_cache(cache_dir)
             now = float(self._clock())
-            if cache is not None and not force and self._is_fresh(cache, now):
+            if (
+                cache is not None
+                and not force
+                and self._is_fresh(cache, now)
+                and self._cache_has_banner_links(cache)
+            ):
                 return self._public_payload(cache, status="fresh", selected=selected)
             try:
                 cache = self._refresh_locked(cache_dir)
@@ -562,12 +577,14 @@ class OfficialContent:
                 url = validate_media_url(raw_url.strip())
             except OfficialContentError:
                 continue
+            raw_link = image.get("link") if isinstance(image, Mapping) else None
+            link = official_link(raw_link)
             media_id = media_id_for_url(url)
             banner_id = str(raw.get("id") or "").strip() or media_id
             if banner_id in seen_banner_ids:
                 continue
             seen_banner_ids.add(banner_id)
-            banners.append({"id": banner_id, "media_id": media_id})
+            banners.append({"id": banner_id, "media_id": media_id, "link": link})
             media[media_id] = _media_registry_entry(url)
 
         posts: dict[str, list[dict[str, str]]] = {key: [] for key in POST_CATEGORIES}
@@ -582,7 +599,7 @@ class OfficialContent:
                     "id": str(raw.get("id") or ""),
                     "title": str(raw.get("title") or ""),
                     "date": str(raw.get("date") or ""),
-                    "link": str(raw.get("link") or ""),
+                    "link": official_link(raw.get("link")),
                 }
             )
         return banners, media, posts
@@ -652,6 +669,12 @@ class OfficialContent:
         return (now - float(timestamp)) < self.ttl_seconds
 
     @staticmethod
+    def _cache_has_banner_links(cache: Mapping[str, Any]) -> bool:
+        """旧版缓存不含横幅跳转链接；即使仍在 TTL 内也刷新一次，失败再回落为 stale。"""
+        banners = cache.get("banners") or []
+        return all(isinstance(item, Mapping) and "link" in item for item in banners)
+
+    @staticmethod
     def _referenced_media_ids(cache: Mapping[str, Any]) -> set[str]:
         referenced: set[str] = set()
         for key in ("backgrounds", "banners"):
@@ -702,7 +725,14 @@ class OfficialContent:
             banner_id = str(item.get("id") or media_id)
             if not MEDIA_ID_PATTERN.fullmatch(media_id) or not banner_id:
                 continue
-            banners.append({"id": banner_id, "media_id": media_id, "url": media_url(media_id)})
+            banners.append(
+                {
+                    "id": banner_id,
+                    "media_id": media_id,
+                    "url": media_url(media_id),
+                    "link": official_link(item.get("link")),
+                }
+            )
 
         raw_posts = cache.get("posts") if isinstance(cache.get("posts"), Mapping) else {}
         posts: dict[str, list[dict[str, str]]] = {}
@@ -718,7 +748,7 @@ class OfficialContent:
                             "id": str(raw.get("id") or ""),
                             "title": str(raw.get("title") or ""),
                             "date": str(raw.get("date") or ""),
-                            "link": str(raw.get("link") or ""),
+                            "link": official_link(raw.get("link")),
                         }
                     )
             posts[key] = items

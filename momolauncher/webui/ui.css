@@ -1877,3 +1877,11 @@ body.theme-twilight {
 .mm-view .daily-status.is-warn, .mm-view .daily-status.is-verify { color: var(--warn); background: rgba(235,195,138,.11); border-color: transparent; }
 .mm-view .daily-status.is-error, .mm-view .daily-status.is-failed { color: #F4B1B1; background: rgba(242,155,155,.1); border-color: transparent; }
 .mm-view .daily-status.is-muted, .mm-view .daily-status { color: var(--text-2); background: rgba(238,222,255,.07); border-color: transparent; }
+
+/* 官方速递横幅：预览图本身是链接，轮播控件浮在链接之上且互不抢点击 */
+.nc-cover-link { position: absolute; inset: 0; display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.nc-cover-link:hover img { transform: scale(1.015); }
+.nc-cover-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: inherit; }
+.nc-cover img { transition: transform .28s ease; }
+.nc-cover .banner-nav, .nc-cover .banner-dots, .nc-cover .banner-pause { z-index: 2; }
+.nc-cover .news-thumb-badge { pointer-events: none; }

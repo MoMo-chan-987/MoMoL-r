@@ -71,7 +71,7 @@ def http_response(status: int = 200, payload=None, headers: dict | None = None, 
 
 
 def check_payload(**overrides) -> dict:
-    data = updater.parse_release(release_payload(), current_version="12250")
+    data = updater.parse_release(release_payload(), current_version="12251")
     data.update(overrides)
     return data
 
@@ -100,7 +100,7 @@ class ConstantsAndVersionTests(unittest.TestCase):
 
     def test_current_version_comes_from_package(self):
         self.assertEqual(updater.get_current_version(), __version__)
-        self.assertEqual(updater.get_current_version(), "12250")
+        self.assertEqual(updater.get_current_version(), "12251")
 
     def test_parse_version_and_semver_compare(self):
         self.assertEqual(updater.parse_version("v12252"), (12252, 0, 0))
@@ -126,7 +126,7 @@ class ConstantsAndVersionTests(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k != "MOMOLAUNCHER_DESKTOP"}
             with patch.dict(os.environ, env, clear=True):
                 info = updater.local_version_info()
-                self.assertEqual(info, {"version": "12250", "mode": "local", "repo": "MoMo-chan-987/MoMoL-r"})
+                self.assertEqual(info, {"version": "12251", "mode": "local", "repo": "MoMo-chan-987/MoMoL-r"})
         with patch.dict("os.environ", {"MOMOLAUNCHER_DESKTOP": "1"}):
             self.assertEqual(updater.local_version_info()["mode"], "desktop")
 
@@ -136,7 +136,7 @@ class ConstantsAndVersionTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 class ParseReleaseTests(unittest.TestCase):
     def test_has_update_true_and_full_shape(self):
-        check = updater.parse_release(release_payload(), current_version="12250")
+        check = updater.parse_release(release_payload(), current_version="12251")
         self.assertEqual(
             set(check),
             {
@@ -145,7 +145,7 @@ class ParseReleaseTests(unittest.TestCase):
             },
         )
         self.assertIs(check["has_update"], True)
-        self.assertEqual(check["current"], "12250")
+        self.assertEqual(check["current"], "12251")
         self.assertEqual(check["latest"], "12252")
         self.assertEqual(check["release_name"], "MoMoLauncher v12252")
         self.assertEqual(check["published_at"], "2026-12-23T08:00:00Z")
@@ -157,14 +157,14 @@ class ParseReleaseTests(unittest.TestCase):
         self.assertIs(check["published"], True)
 
     def test_no_update_when_latest_equals_or_older(self):
-        self.assertFalse(updater.parse_release(release_payload(tag_name="v12250"), current_version="12250")["has_update"])
-        self.assertFalse(updater.parse_release(release_payload(tag_name="v0.0.9"), current_version="12250")["has_update"])
+        self.assertFalse(updater.parse_release(release_payload(tag_name="v12251"), current_version="12251")["has_update"])
+        self.assertFalse(updater.parse_release(release_payload(tag_name="v0.0.9"), current_version="12251")["has_update"])
         self.assertTrue(updater.parse_release(release_payload(tag_name="v1.0.0"), current_version="0.99.99")["has_update"])
-        self.assertEqual(updater.parse_release(release_payload(tag_name="v12250"), current_version="12250")["latest"], "12250")
+        self.assertEqual(updater.parse_release(release_payload(tag_name="v12251"), current_version="12251")["latest"], "12251")
 
     def test_default_current_version_used(self):
         check = updater.parse_release(release_payload())
-        self.assertEqual(check["current"], "12250")
+        self.assertEqual(check["current"], "12251")
         self.assertIs(check["has_update"], True)
 
     def test_assets_prefer_setup_then_any_exe_then_html(self):
@@ -247,7 +247,7 @@ class ParseReleaseTests(unittest.TestCase):
             {"tag_name": "v0.2", "name": "MoMoLauncher"},
         ):
             with self.subTest(payload=payload), self.assertRaises(UpdateError):
-                updater.parse_release(payload, current_version="12250")
+                updater.parse_release(payload, current_version="12251")
         with self.assertRaises(UpdateError):
             updater.parse_release(None)  # type: ignore[arg-type]
         with self.assertRaises(UpdateError):
@@ -286,7 +286,7 @@ class FetchLatestReleaseTests(unittest.TestCase):
         self._patch_get(return_value=http_response(200, release_payload()))
         check = updater.check_for_updates()
         self.assertIs(check["has_update"], True)
-        self.assertEqual((check["current"], check["latest"]), ("12250", "12252"))
+        self.assertEqual((check["current"], check["latest"]), ("12251", "12252"))
 
     def test_404_means_no_release_yet(self):
         self._patch_get(return_value=http_response(404, {"message": "Not Found"}))
@@ -321,7 +321,7 @@ class FetchLatestReleaseTests(unittest.TestCase):
         self.assertEqual(fake.call_count, 2)
         self.assertEqual(fake.call_args_list[1].args[0], updater.RELEASES_ATOM_URL)
         self.assertEqual(fake.call_args_list[1].kwargs["headers"]["Accept"], "application/atom+xml")
-        check = updater.parse_release(payload, current_version="12250")
+        check = updater.parse_release(payload, current_version="12251")
         self.assertTrue(check["has_update"])
         self.assertEqual(check["latest"], "12252")
         self.assertEqual(check["download_url"], SETUP_URL)
@@ -368,7 +368,7 @@ class FetchLatestReleaseTests(unittest.TestCase):
 class MessageAndGuideTests(unittest.TestCase):
     def test_format_check_message(self):
         self.assertEqual(updater.format_check_message({"has_update": True, "latest": "12252"}), "发现新版本 v12252")
-        self.assertEqual(updater.format_check_message({"has_update": False, "latest": "12250"}), "当前已是最新版本")
+        self.assertEqual(updater.format_check_message({"has_update": False, "latest": "12251"}), "当前已是最新版本")
 
     def test_manual_guide(self):
         guide = updater.build_manual_update_guide(check_payload())
@@ -421,7 +421,7 @@ class UpdateStateTests(_UpdateAppCase):
                 "install_supported", "install",
             },
         )
-        self.assertEqual(status["local"], {"version": "12250", "mode": "local", "repo": "MoMo-chan-987/MoMoL-r"})
+        self.assertEqual(status["local"], {"version": "12251", "mode": "local", "repo": "MoMo-chan-987/MoMoL-r"})
         self.assertIs(status["checking"], False)
         self.assertEqual(status["status"], "idle")
         self.assertEqual(status["message"], "")
@@ -460,7 +460,7 @@ class UpdateStateTests(_UpdateAppCase):
         self.assertTrue(any("发现新版本 v12252" in line for line in self.app.logs))
 
     def test_check_no_update_message(self):
-        no_update = check_payload(has_update=False, latest="12250")
+        no_update = check_payload(has_update=False, latest="12251")
         with patch.object(web_mod.updaterlib, "check_for_updates", return_value=no_update):
             self.app.check_update()
         status = self.app.update_status()
@@ -734,7 +734,7 @@ class CliUpdateTests(unittest.TestCase):
         with patch("momolauncher.core.updater.check_for_updates", fake):
             code, out, err = self._run(["update", "--check"])
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("当前版本: v12250", out)
+        self.assertIn("当前版本: v12251", out)
         self.assertIn("最新 Release 版本: v12252", out)
         self.assertIn("发现新版本 v12252", out)
         self.assertIn(HTML_URL, out)
@@ -753,7 +753,7 @@ class CliUpdateTests(unittest.TestCase):
         self.assertIn("GitHub Release", out)
 
     def test_update_latest_prints_up_to_date(self):
-        latest = check_payload(has_update=False, latest="12250", release_name="MoMoLauncher v12250")
+        latest = check_payload(has_update=False, latest="12251", release_name="MoMoLauncher v12251")
         with patch("momolauncher.core.updater.check_for_updates", return_value=latest):
             code, out, err = self._run(["update", "--check"])
         self.assertEqual((code, err), (0, ""))

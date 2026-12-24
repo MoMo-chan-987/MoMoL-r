@@ -548,7 +548,8 @@ class OfficialFeedTests(_OfficialCase):
         self.assertEqual([item["id"] for item in feed["banners"]], BN_IDS)
         self.assertEqual([item["media_id"] for item in feed["banners"]], [media_id_for(url) for url in BN_URLS[:5]])
         for item in feed["banners"]:
-            self.assertEqual(set(item), {"id", "media_id", "url"})
+            self.assertEqual(set(item), {"id", "media_id", "url", "link"})
+            self.assertEqual(item["link"], "https://www.miyoushe.com/ys/article/1")
             self.assertNotIn("http", item["url"])
 
         # 帖子：每类前 4 条，保留 id/title/date/link，按类型分桶且保持原顺序
@@ -609,6 +610,55 @@ class OfficialFeedTests(_OfficialCase):
             self.assertIn("Mozilla/5.0", request.headers.get("user-agent", ""))
         self.assertTrue(any(message.startswith("refreshed:") for message in self.logs))
         self.assertTrue(all("mihoyo.com" not in message and "http" not in message for message in self.logs))
+
+    def test_banner_links_are_carried_and_only_official_https_links_survive(self):
+        payload = copy.deepcopy(self.server.content)
+        raw_banners = payload["data"]["content"]["banners"]
+        raw_banners[0]["image"]["link"] = "javascript:alert(1)"
+        raw_banners[2]["image"]["link"] = "https://evil.example/ys/article/2"
+        raw_banners[3]["image"]["link"] = "http://www.miyoushe.com/ys/article/3"
+        raw_banners[4]["image"]["link"] = "https://www.miyoushe.com/ys/article/4"
+        raw_banners[5]["image"].pop("link", None)
+        raw_posts = payload["data"]["content"]["posts"]
+        raw_posts[0]["link"] = "javascript:alert(1)"
+        raw_posts[3]["link"] = "https://www.miyoushe.com/ys/article/valid"
+        self.server.content = payload
+
+        feed = self.official.feed()
+        self.assertEqual(
+            [item["link"] for item in feed["banners"]],
+            ["", "", "", "https://www.miyoushe.com/ys/article/4", ""],
+        )
+        self.assertEqual(feed["posts"]["activity"][0]["link"], "")
+        self.assertEqual(feed["posts"]["activity"][1]["link"], "https://www.miyoushe.com/ys/article/valid")
+        cached = self.read_cache()
+        self.assertEqual(
+            [item.get("link") for item in cached["banners"]],
+            ["", "", "", "https://www.miyoushe.com/ys/article/4", ""],
+        )
+
+    def test_legacy_cache_without_banner_links_refreshes_within_ttl_and_falls_back_if_offline(self):
+        first = self.official.feed()
+        self.assertEqual(len(first["banners"]), 5)
+        cache_file = self.cache_dir / "feed.json"
+        cache = self.read_cache()
+        for item in cache["banners"]:
+            item.pop("link", None)
+        cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.server.api_request_count(), 2)
+
+        refreshed = self.official.feed()
+        self.assertEqual(self.server.api_request_count(), 4)
+        self.assertEqual(refreshed["status"], "fresh")
+        self.assertEqual(refreshed["banners"][0]["link"], "https://www.miyoushe.com/ys/article/1")
+
+        for item in cache["banners"]:
+            item.pop("link", None)
+        cache_file.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        self.server.content_override = httpx.Response(503)
+        stale = self.official.feed()
+        self.assertEqual(stale["status"], "stale")
+        self.assertEqual([item["link"] for item in stale["banners"]], [""] * 5)
 
     def test_fresh_cache_within_ttl_and_refresh_at_boundary(self):
         first = self.official.feed()

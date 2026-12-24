@@ -53,6 +53,17 @@ class NewShellStaticTests(unittest.TestCase):
         self.assertIn("--hud-w: 214px;", self.css)
         self.assertIn(".hud { padding: 8px 10px 9px; border-radius: 16px; }", self.css)
 
+    def test_news_banner_cover_is_clickable_link_with_controls_above(self):
+        home = _read("home.js")
+        self.assertIn("const coverUrl = current.link || newsUrl;", home)
+        self.assertIn(
+            '<a class="nc-cover-link" href="${esc(coverUrl)}" target="_blank" rel="noopener noreferrer" aria-label="打开官方活动页面">',
+            home,
+        )
+        self.assertIn('</a><button class="banner-nav banner-prev"', home)
+        self.assertIn(".nc-cover-link { position: absolute; inset: 0; display: block; color: inherit; text-decoration: none; cursor: pointer; }", self.css)
+        self.assertIn(".nc-cover .banner-nav, .nc-cover .banner-dots, .nc-cover .banner-pause { z-index: 2; }", self.css)
+
     def test_home_is_launch_first_with_compact_hud_and_no_preview_or_topbar_actions(self):
         home = _block(self.html, 'data-view-panel="home"', 'data-view-panel="dashboard"')
         for needle in ('id="launchGameBtn"', 'id="launchGameLabel"', 'id="runBtn"', 'id="refreshBtn"', 'id="mmGearBtn"', 'id="mmHud"', 'id="mmDock"', 'id="mmNewsCard"', 'id="mmOnboarding"', 'id="mmLocalNote"'):
