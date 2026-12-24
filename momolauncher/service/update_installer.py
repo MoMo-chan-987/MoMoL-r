@@ -459,7 +459,7 @@ class UpdateInstaller:
             raise UpdateInstallError(f"无法启动更新辅助程序：{exc}") from exc
 
     def _request_quit(self) -> None:
-        """让主程序退出，腾出文件锁给安装器；桌面壳会走正常关闭流程，浏览器模式则结束服务进程。"""
+        """让主程序退出，腾出文件锁给安装器；桌面壳会走正常关闭流程并退出服务。"""
         callback = self._quit_callback
         if callable(callback):
             try:

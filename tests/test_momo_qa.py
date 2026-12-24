@@ -98,7 +98,7 @@ class GitHubFacingPrivacyTests(unittest.TestCase):
 class PruningUiTests(unittest.TestCase):
     def test_ui_has_no_removed_feature_controls_or_old_update_mode(self):
         files = [ROOT / "momolauncher" / "webui" / "app.js", ROOT / "momolauncher" / "webui" / "index.html"]
-        # 12242 起「一键更新」指安装版的下载+SHA256+静默安装，不再是被裁掉的 git/GHCR/apply 旧自更新。
+        # 12243 起「一键更新」指安装版的下载+SHA256+静默安装，不再是被裁掉的 git/GHCR/apply 旧自更新。
         banned = re.compile(
             r"ghcr|github_mirror|ghcr_mirror|docker|/api/update/apply|"
             r"/api/push|/api/qqbot|onebot|hoyolab|overseas|starrail|honkai|"
@@ -171,7 +171,7 @@ class LegacyConfigMigrationTests(unittest.TestCase):
 class ReleaseArtifactTests(unittest.TestCase):
     def test_installer_sha256_matches_sha256sums(self):
         sums = ROOT / "release" / "SHA256SUMS.txt"
-        installer = ROOT / "release" / "MoMoLauncher-Setup-12241.exe"
+        installer = ROOT / "release" / "MoMoLauncher-Setup-12242.exe"
         if not (sums.is_file() and installer.is_file()):
             self.skipTest("release 产物不存在（构建前）")
         expected = None

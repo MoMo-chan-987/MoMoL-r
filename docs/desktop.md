@@ -1,20 +1,27 @@
 # MoMoLauncher 桌面版说明
 
-> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12241`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。
+> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12242`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。从 12242 起不再提供独立浏览器 Web UI；桌面窗口的内嵌本地界面与 CLI 保留，详见 §1.1 与 §2。
 
 ## 1. 它是什么
 
-MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立桌面衍生项目，原项目与旧快捷方式保持不动。它保留【数据删除】的账号、国服游戏社区签到（【数据删除】、【数据删除】、【数据删除】）、云游戏签到（【数据删除】、【数据删除】）、【数据删除】任务、商品兑换、【数据删除】实时便笺（含 `1034` 人工验证与首页预览）、每日调度、设备管理、Web 控制台与 CLI，并新增：
+MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立桌面衍生项目，原项目与旧快捷方式保持不动。它保留【数据删除】的账号、国服游戏社区签到（【数据删除】、【数据删除】、【数据删除】）、云游戏签到（【数据删除】、【数据删除】）、【数据删除】任务、商品兑换、【数据删除】实时便笺（含 `1034` 人工验证与首页预览）、每日调度、设备管理、桌面内嵌界面与 CLI，并新增：
 
-- WebView2 原生窗口（不是浏览器标签页），保留现有的浅色 Web UI；
+- WebView2 原生窗口（不是浏览器标签页），保留现有的浅色界面；界面静态资源位于 `momolauncher/webui/`，由桌面窗口内嵌加载，不是独立站点；
 - 托盘图标、单实例唤醒、窗口大小/位置记忆、关闭行为选择、可选开机自启；
-- 顶部「启动【数据删除】」按钮与「桌面设置」面板，内置 Ex_M 启动器；
+- 顶部「启动【数据删除】」按钮与「桌面设置」面板（含 Ex_M 游戏路径与启动选项），内置 Ex_M 启动器；
 - 首页便笺预览内的「今日任务」：展示已配置的游戏签到奖励、云游戏签到、【数据删除】进度与版块社区签到等当日状态；
 - 【数据删除】社区任务遇到 `1034` 时自动弹出 Geetest 人工验证，通过后重试原请求（大别野/【数据删除】社区签到、看帖、点赞、分享）；
 - 安装版一键更新：检查公开 GitHub Release → 下载安装包与 `SHA256SUMS.txt` → SHA-256 校验 → 静默覆盖安装 → 自动重启；源码/非安装版仍可前往下载页手动更新；
 - 自包含的 PyInstaller onedir 构建与 Inno Setup 安装包。
 
-已从本桌面版移除的功能：国际服（【数据删除】）、【数据删除】、【数据删除】、【数据删除】、【数据删除】、全部推送渠道（含 QQ/OneBot/QQ 官方机器人等）、验证码自动识别（打码渠道；人工 Geetest 保留）、旧版 Git/GHCR/Docker 自更新与镜像加速。完整的移除清单见 §9。
+已从本桌面版移除的功能：国际服（【数据删除】）、【数据删除】、【数据删除】、【数据删除】、【数据删除】、全部推送渠道（含 QQ/OneBot/QQ 官方机器人等）、验证码自动识别（打码渠道；人工 Geetest 保留）、旧版 Git/GHCR/Docker 自更新与镜像加速，以及 12242 起的独立浏览器 Web UI。完整的移除清单见 §9。
+
+### 1.1 12242 变更要点
+
+- **独立浏览器 Web UI 已整体移除**：12241 曾支持独立浏览器 Web 界面；12242 已移除独立浏览器访问、旧版浏览器启动脚本、旧 `web` 配置段（监听地址、端口与密码）与密码登录，也不再监听 LAN/外网。`momolauncher/webui/` 的 HTML/CSS/JS 与 `service/web.py` 的本地回环服务**没有删除**：它们是 pywebview/WebView2 桌面窗口的界面本体与后端；完全删除会让桌面窗口白屏，便笺、桌面设置与更新等界面都不可用。桌面窗口的内嵌本地界面继续随版本更新，并且是唯一界面入口。
+- **Ex_M 启动选项**：桌面设置新增「Ex_M 启动选项」（`#desktopExmOptions`），可保存帧率上限 `fpsvalue`（1–1000 的整数）、去除虚化 `ndither`（0/1）与隐藏 UID `hideuid`（0/1）到 Ex_M 的 `Release/config`；保存后下次通过「启动【数据删除】」启动时生效。详见 §4 与 §5。
+- **首页预览滚轮修复**：`.note-preview-list` 与 `.daily-tasks-body` 的 `overscroll-behavior` 由 `contain` 改为 `auto`；鼠标停在首页便笺预览或「今日任务」预览上滚动时，内部列表到边界后会继续滚动整页，不再把滚轮链截断在列表内。
+- **首页 Star 引导弹窗已移除**：删除 `starPrompt` 本地存储键以及相关弹窗样式、图标与触发逻辑；界面不再弹出 GitHub Star 引导或写入该提示状态。
 
 ## 2. 运行模式与入口
 
@@ -24,37 +31,37 @@ MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立
 | --- | --- |
 | `MoMoLauncher.exe`（无参数）/ `desktop` / `--desktop` | 打开桌面窗口：`pywebview` + WebView2，后端在 `127.0.0.1` 随机端口运行，设置 `MOMOLAUNCHER_DESKTOP=1` |
 | `MoMoLauncher.exe --autostart` | 由开机自启注册表调用：启动桌面后端并隐藏到系统托盘；若托盘启动失败会退回显示窗口 |
-| `MoMoLauncher.exe serve --open-browser`（或 `--open`） | 浏览器控制台模式：按 `web.host`/`web.port`（默认 `127.0.0.1:5890`，被占用会自动顺延）启动后端并在就绪后用默认浏览器打开 |
-| `MoMoLauncher.exe serve` | 只启动浏览器控制台，不自动打开浏览器 |
-| `MoMoLauncher.exe note`、`run`、`login`、`show`、`update` | 命令行子命令（见 §2.1）；不启动桌面窗口 |
+| `MoMoLauncher.exe init`、`login`、`run`、`show`、`note`（别名 `daily-note`）、`update` | 命令行子命令（见 §2.1）；不启动桌面窗口 |
 | 源码：`uv run python main.py`（或 `desktop`/`--desktop`/`--autostart`） | 与安装版相同的桌面入口；需要 `uv sync` 装好 `pywebview`/`pystray` 等依赖 |
-| 源码：`uv run python main.py serve --open-browser`、`note`、`run`、`login`、`show`、`update` | 与安装版相同的浏览器/CLI 入口 |
+| 源码：`uv run python main.py init`、`note`、`run`、`login`、`show`、`update`（`note` 可写 `daily-note`） | 与安装版相同的 CLI 入口 |
 
 安装版是窗口程序（PyInstaller `--windowed`）。从终端执行带子命令的 `MoMoLauncher.exe` 时，入口会尝试附加到父控制台，让 `note`/`run`/`update` 的输出可见；没有控制台或输出被重定向时会改用空输出，避免崩溃。
+
+12242 起没有独立浏览器入口、自动打开浏览器的启动选项或常驻的独立服务子命令，桌面窗口是唯一界面入口；源码模式也不再有旧版浏览器启动脚本，直接使用上表的桌面或 CLI 入口。旧配置里的 `web` 段（监听地址、端口与密码）在加载时自动丢弃，`config.example.yaml` 也不再包含该段。
 
 ### 2.1 CLI 子命令
 
 ```powershell
 # 安装版（在包含 MoMoLauncher.exe 的目录，或已加入 PATH）
+.\MoMoLauncher.exe init
 .\MoMoLauncher.exe note --json
 .\MoMoLauncher.exe run --account main
-.\MoMoLauncher.exe serve --open-browser
 .\MoMoLauncher.exe show
 .\MoMoLauncher.exe update --check
 
 # 源码模式
+uv run python main.py init
 uv run python main.py note
 uv run python main.py run
 uv run python main.py login --account main
-uv run python main.py serve --open-browser
 uv run python main.py show
 uv run python main.py update --check
 ```
 
-- `note`（别名 `daily-note`）：只读查询【数据删除】便笺，`--account` 与 `--json` 见 [daily-note.md](https://github.com/MoMo-chan-987/MoMoL-r/blob/main/docs/daily-note.md)。它不启动桌面窗口，也不弹验证；`1034` 时提示先到 Web 便笺页完成人工验证或在【数据删除】 App 打开一次便笺。
-- `run`：执行启用的签到任务（`--account`、`--games-only`、`--bbs-only`、`--game`）；`login`：扫码登录并写入凭证；`show`：打印配置摘要；`update`：只检查并打印 Release 信息，不下载、不安装（`--check` 仅检查）。
+- `note`（别名 `daily-note`）：只读查询【数据删除】便笺，`--account` 与 `--json` 见 [daily-note.md](https://github.com/MoMo-chan-987/MoMoL-r/blob/main/docs/daily-note.md)。它不启动桌面窗口，也不弹验证；`1034` 时提示先到桌面版便笺页完成人工验证或在【数据删除】 App 打开一次便笺。
+- `run`：执行启用的签到任务（`--account`、`--games-only`、`--bbs-only`、`--game`）；`login`：扫码登录并写入凭证；`init`：生成默认配置（`--force` 覆盖）；`show`：打印配置摘要；`update`：只检查并打印 Release 信息，不下载、不安装（`--check` 仅检查）。
 - 安装版未显式传 `-c/--config` 时，CLI 默认使用 exe 目录下的 `config.yaml`。
-- 源码模式仓库根仍带有 `run.bat`，它执行的是浏览器模式 `serve --open-browser`，不是桌面窗口入口。
+- CLI 只包含以上子命令（`init`、`login`、`run`、`show`、`note`、`daily-note`、`update`），没有独立浏览器或常驻服务入口。源码模式同样用 `uv run python main.py` 启动桌面窗口。
 
 ## 3. 桌面架构
 
@@ -66,7 +73,7 @@ main.py
             │    └─ 首实例：回环控制套接字 + desktop-ipc.json（port/token/pid）
             │    └─ 次实例：读取 IPC 发送 {"action":"show","token":…} 后退出
             ├─ 本地后端：WebApp + create_server("127.0.0.1", 随机端口)
-            │    ├─ HTTP 线程：serve_forever（复用完整 Web 控制台 / API）
+            │    ├─ HTTP 线程：serve_forever（桌面内嵌界面的本地 API 与静态资源）
             │    ├─ DailyScheduler / ExchangeScheduler / 更新检查线程
             │    └─ 环境变量 MOMOLAUNCHER_DESKTOP=1
             ├─ 主线程：pywebview（edgechromium / WebView2）窗口
@@ -79,17 +86,16 @@ main.py
 
 ### 3.1 窗口
 
-- 由 `pywebview` 的 `edgechromium` 后端（系统 Microsoft Edge WebView2 Runtime）承载本地 Web 控制台；`private_mode=False`，WebView2 数据放在 `data/webview/`。
+- 由 `pywebview` 的 `edgechromium` 后端（系统 Microsoft Edge WebView2 Runtime）承载桌面内嵌本地界面（`momolauncher/webui/`）；`private_mode=False`，WebView2 数据放在 `data/webview/`。
 - 默认尺寸 `1280×820`，最小 `980×660`；标题 `MoMoLauncher`，原生边框/标题栏，背景色 `#f4f8fc`，图标取 `assets/momo.ico`。窗口可缩放、可选中文本、禁用页面缩放。
 - 窗口加载完成后，由注入的脚本把 `target="_blank"` 链接与 `window.open(http(s)…)` 改为调用 `window.pywebview.api.open_external(url)`；`open_external` 只接受 `http://` 或 `https://`，交给系统默认浏览器打开，不把外部页面加载进桌面窗口。
 - 若 `pywebview`/WebView2 启动失败：写入 `logs/desktop-error.log`，弹出 Windows 消息框说明原因并退出；WebView2 Runtime 缺失的排查见 §11。
 
 ### 3.2 本地回环后端
 
-- 桌面壳在启动时创建一个临时探测套接字取得空闲端口，再用 `WebApp` + `create_server("127.0.0.1", port)` 绑定；端口只在本机回环上监听，不对局域网暴露。`WebApp` 与浏览器模式是同一套实现，因此账号、设备、便笺、调度、兑换、更新 API 完全一致。
-- 桌面模式设置 `MOMOLAUNCHER_DESKTOP=1`，供 `/api/desktop/info` 报告 `desktop_mode: true`，并让更新状态里的 `local.mode` 显示为 `desktop`。
-- 本机回环访问不要求先设置 Web 密码；只有监听非回环地址（如 `0.0.0.0`）时才走密码认证。`GET /api/desktop/info` 在外部监听时仍需先通过 Web 登录（与其它 `/api/*` 一致）；登录后非回环客户端可读，但会返回 `local: false`。桌面写操作更严格：`POST /api/desktop/settings`、`POST /api/desktop/launch-game` 仅接受回环客户端，其它来源返回 `403 {"error":"仅允许本机操作"}`。详见 §4。
-- Web 控制台的浏览器模式（`serve`）仍按 `web.host`/`web.port` 监听；默认 `127.0.0.1:5890`。若被占用，`create_server()` 会尝试后续端口并打开/打印实际端口。
+- 桌面壳在启动时创建一个临时探测套接字取得空闲端口，再用 `WebApp` + `create_server("127.0.0.1", port)` 绑定；服务固定只监听本机回环 `127.0.0.1`，不对局域网或外网暴露。`WebApp` 构造与 `create_server()` 都会拒绝非回环 host。桌面窗口用 `local_app_url("127.0.0.1", actual_port)` 生成 `http://127.0.0.1:<端口>` 并用 WebView2 加载；`LocalHTTPServer` 提供本地 HTTP 服务，在 Windows 上关闭 `SO_REUSEADDR`，端口被占用时在 `port..port+29` 内顺延。
+- `Handler` 在 `do_GET`/`do_POST` 入口先用 `_require_local()` 校验对端地址（`127.0.0.0/8`、`::1`、`::ffff:127.x`、`localhost`）；**非回环请求一律返回 `403 {"ok": false, "error": "仅允许本机访问"}`**，静态资源与 `/api/*` 都一样。服务没有登录页、会话 Cookie 或密码认证；旧 `web` 配置段（监听地址、端口、密码）在加载时被丢弃，不再支持 LAN/外网监听，也不再有独立浏览器入口。详见 §4.6。
+- 桌面模式设置 `MOMOLAUNCHER_DESKTOP=1`，供 `/api/desktop/info` 报告 `desktop_mode: true`，并让更新状态里的 `local.mode` 显示为 `desktop`；未设置该变量的本地开发/测试环境为 `local`，不再有 `browser`。`WebApp` 是桌面界面唯一的后端，账号、设备、便笺、调度、兑换、更新 API 都在这一进程内。
 
 ### 3.3 托盘与关闭行为
 
@@ -110,7 +116,7 @@ main.py
 - 使用 Windows 命名互斥量 `Local\MoMoLauncher.SingleInstance`；首个实例成为主实例，并在 `127.0.0.1` 的随机端口上启动一个仅用于 IPC 的小型 TCP 服务。
 - 主实例把 `{"port":…,"token":…,"pid":…}` 写入程序目录的 `desktop-ipc.json`（token 每次启动随机生成，文件权限随目录）。第二个桌面实例启动时发现互斥量已存在，会读取该文件并向主实例发送 `{"token":…,"action":"show"}`；主实例校验 token 后还原、显示并置前窗口，次实例直接退出。
 - 若 IPC 不可用（文件缺失、主实例还在启动等），会重试约 5–6 秒，并尝试按窗口标题 `MoMoLauncher` 调用 Win32 `ShowWindow`/`SetForegroundWindow` 兜底；仍失败则弹出提示框让用户从任务栏/托盘打开，然后退出。
-- 单实例只约束**桌面窗口**。`serve` 浏览器模式没有该互斥量，可单独启动；同一份 `config.yaml`/`data/` 不应被两个写配置的进程同时使用，避免端口或配置冲突。
+- 单实例只约束**桌面窗口**。12242 起不再有可单独启动的浏览器/服务入口或第二个并行实例；不要在同一程序目录同时运行旧版本或手工副本，避免同时写 `config.yaml`/`data/`。
 
 ### 3.5 窗口大小与位置记忆
 
@@ -128,7 +134,7 @@ main.py
 | `data/credentials.yaml` | 账号 Cookie/stoken/mid 等敏感凭据（明文 YAML，不要分享） |
 | `data/webview/` | WebView2 的用户数据目录 |
 | `data/daily-status.json` | 首页「今日任务」的当日解析结果（账号名/角色昵称、奖励文本、【数据删除】进度、版块签到状态；不含 Cookie/token，最多保留最近两天） |
-| `logs/momolauncher.log` | Web/任务/便笺/桌面日志（`WebApp.log` 写入） |
+| `logs/momolauncher.log` | 桌面界面/任务/便笺/桌面日志（`WebApp.log` 写入） |
 | `logs/desktop.log` | 后端尚未就绪时的桌面兜底日志 |
 | `logs/desktop-error.log` | 桌面窗口启动失败的异常信息 |
 | `desktop-state.json` | 窗口大小与位置 |
@@ -139,24 +145,25 @@ main.py
 
 ## 4. 桌面设置与 API
 
-「桌面设置」面板位于 Web 控制台左列（`details[data-panel="desktop"]`，容器 `#desktopSettings`），加载 `GET /api/desktop/info`：
+「桌面设置」面板位于桌面界面左列（`details[data-panel="desktop"]`，容器 `#desktopSettings`），加载 `GET /api/desktop/info`：
 
 - **关闭窗口时**：`#desktopCloseBehavior` 下拉框，选项由 `close_behavior_options` 给出（见 §3.3）；
 - **开机自启动**：`#desktopAutostart` 复选框；`autostart_supported=false` 时禁用并提示「安装版可用」；
 - **【数据删除】游戏路径**：`#desktopGamePath` 文本框，保存时写入 Ex_M 的 `gamepath` 行；
-- **状态与操作**：显示 Ex_M 是否可用、保存/重新读取按钮；`local=false`（非回环访问）时输入禁用并提示仅本机可修改；错误直接显示 API 返回的信息。
+- **Ex_M 启动选项**（`#desktopExmOptions`）：`#desktopExmFps` 帧率上限 `fpsvalue`（界面校验 1–1000 的整数，建议按显示器刷新率填写 60/120/144/240；具体生效范围以随包 Ex_M 版本为准）、`#desktopExmNdither` 去除虚化 `ndither`（1 = 完全去除虚化，0 = 保留默认虚化）、`#desktopExmHideuid` 隐藏 UID `hideuid`（1 = 隐藏 UID，0 = 显示）。保存时写入 Ex_M 的 `Release/config`，下次通过「启动【数据删除】」启动时生效。`exm_config_available=false`（未找到 `Release/config` 或 Ex_M）时整组禁用；配置存在但某个键缺失或值非法时，该字段显示为空/未勾选，仍可按项填写保存。详见 §4.2 与 §5；
+- **状态与操作**：显示 Ex_M 是否可用、保存/重新读取按钮；`local=false` 时输入禁用并提示仅本机可修改（服务只接受回环请求，详见 §4.6）；错误直接显示 API 返回的信息。
 
-顶部「启动【数据删除】」按钮（`#launchGameBtn`）在桌面窗口与浏览器控制台都显示：`exm_available=false` 或 `local=false` 时禁用；点击 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后调用桌面壳 JS API `minimize_window()` 自动把窗口最小化到任务栏（不改关闭行为、不停止调度；浏览器模式不轮询/不最小化；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试普通 `Popen`，遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")`，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
+顶部「启动【数据删除】」按钮（`#launchGameBtn`）在桌面界面中显示：`exm_available=false` 或 `local=false` 时禁用；点击 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后调用桌面壳 JS API `minimize_window()` 自动把窗口最小化到任务栏（不改关闭行为、不停止调度；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试普通 `Popen`，遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")`，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
 
 ### 4.1 `GET /api/desktop/info`
 
-读取不要求写权限；本机回环免密。外部监听时仍按 `/api/*` 要求 Web 登录，登录后非回环客户端可读，但 `local=false`；示例：
+只允许本机回环访问；非回环请求在入口即返回 `403 {"ok": false, "error": "仅允许本机访问"}`，没有登录页或密码。示例：
 
 ```json
 {
   "local": true,
   "desktop_mode": true,
-  "version": "12241",
+  "version": "12242",
   "repo": "MoMo-chan-987/MoMoL-r",
   "release_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases",
   "close_behavior": "minimize_to_taskbar",
@@ -169,30 +176,41 @@ main.py
   "autostart_supported": true,
   "game_path": "E:\\...\\【数据删除】.exe",
   "exm_available": true,
-  "exm_loader": "loader.release.exe"
+  "exm_loader": "loader.release.exe",
+  "exm_config_available": true,
+  "exm_options": {"fpsvalue": 144, "ndither": 1, "hideuid": 0}
 }
 ```
 
-- `local`：请求客户端地址是否为回环（`127.0.0.0/8`、`::1`、`::ffff:127.x` 等）；非回环为 `false`。
-- `desktop_mode`：`MOMOLAUNCHER_DESKTOP=1`（桌面壳）时为 `true`；浏览器/CLI 为 `false`。
+- `local`：请求客户端地址是否为回环（`127.0.0.0/8`、`::1`、`::ffff:127.x`、`localhost` 等）；由于服务只接受回环请求，经 HTTP 正常访问时为 `true`（`local=false` 仅作为直接调用/界面只读兜底存在）。
+- `desktop_mode`：`MOMOLAUNCHER_DESKTOP=1`（桌面壳）时为 `true`；CLI 或未设置该变量的本地开发/测试为 `false`。
 - `autostart_supported`：仅 Windows 且 PyInstaller 打包态为 `true`；源码模式恒为 `false`。
 - `autostart`：安装版读 HKCU Run 下 `MoMoLauncher` 值，读失败回退配置；源码模式读 `config.desktop.autostart`。
 - `game_path`：优先 `config.desktop.game_path`，否则读 Ex_M `config` 的 `gamepath`；都可能为空。
 - `exm_available`：解析到 `ex_m/Release/loader.release.exe` 为 `true`；`exm_loader` 固定报告该文件名。
+- `exm_config_available`：解析到 Ex_M 目录且存在 `Release/config` 文件时为 `true`；文件缺失或 Ex_M 不可用时为 `false`。
+- `exm_options`：`exm_config_available=true` 时为固定含 `fpsvalue`/`ndither`/`hideuid` 三个键的对象，值为整数或 `null`；字段缺失或值非法（`fpsvalue` 不是 1–1000 的整数、开关不是 `0`/`1`）时对应值为 `null`，文件不可读时三个值都为 `null`。`exm_config_available=false` 时为 `null`。详见 §5。
 - `close_behavior`：非法值回退 `minimize_to_taskbar`。
 
 ### 4.2 `POST /api/desktop/settings`
 
-只允许回环访问（非回环 `403 {"error":"仅允许本机操作"}`）。请求可以只包含要修改的字段（任意子集）：
+只允许本机回环访问（非回环在 HTTP 入口即 `403 {"ok": false, "error": "仅允许本机访问"}`）。请求可以只包含要修改的字段（任意子集）：
 
 ```json
-{"close_behavior": "minimize_to_tray", "autostart": true, "game_path": "E:\\...\\【数据删除】.exe"}
+{
+  "close_behavior": "minimize_to_tray",
+  "autostart": true,
+  "game_path": "E:\\...\\【数据删除】.exe",
+  "exm_options": {"fpsvalue": 144, "ndither": 0, "hideuid": 1}
+}
 ```
 
 - `close_behavior` ∈ `minimize_to_taskbar` / `minimize_to_tray` / `exit`，保存到 `config.desktop.close_behavior`。
 - `autostart`：`autostart_supported=false` 且要求开启时返回 `400 {"error":"开机自启仅在安装版中可用"}`。支持时写/删 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下 `MoMoLauncher`，值为 `"<sys.executable>" --autostart`，并保存 `config.desktop.autostart`；关闭时删除该值。
 - `game_path`：去掉首尾空白与成对引号后，必须是**存在的 `.exe` 文件**；否则 `400 {"error":"【数据删除】游戏路径无效，请选择 【数据删除】.exe"}`。通过后写入 Ex_M `config` 的 `gamepath=` 行（保留其余行、注释、参数与换行风格），再保存 `config.desktop.game_path`。Ex_M `config` 不存在时返回 400。
-- 成功返回 `200 {"ok": true, ...}`，其余字段与 `GET /api/desktop/info` 相同；保存后前端用返回值重渲染并提示。失败使用 `{"error":"..."}` + HTTP 400（鉴权失败仍沿用 `/api/*` 的 401 规则）。
+- `exm_options`：可选对象，支持 `fpsvalue`（1–1000 的整数）、`ndither`（`0`/`1`）、`hideuid`（`0`/`1`）的任意子集；只写入提交的键，不改其它键，也不写入 `config.yaml`。`fpsvalue` 越界、小数、无法解析为整数或布尔值，开关不是 `0`/`1`，未知键，或 `exm_options` 不是对象，均返回 400；`exm_options` 为空对象时视为无改动；非空时若找不到 Ex_M 或 `Release/config` 返回 400。保存后下次通过「启动【数据删除】」启动时生效，不会热改或重启正在运行的游戏。
+- 所有字段先完成校验；非法请求不会写入 Ex_M 配置（不会只写入其中几个键），也不会保存 `config.yaml`。`game_path` 与 `exm_options` 同时提交时合并为一次 `write_exm_config()` 写入；写入失败返回 400 且不保存 `config.yaml`。
+- 成功返回 `200 {"ok": true, ...}`，其余字段与 `GET /api/desktop/info` 相同（含更新后的 `exm_options`）；保存后前端用返回值重渲染并提示。失败使用 `{"error":"..."}` + HTTP 400；非回环请求为 403。
 
 ### 4.3 `POST /api/desktop/launch-game`
 
@@ -212,7 +230,7 @@ main.py
 {"running": true, "processes": ["GameProcess.exe"]}
 ```
 
-后端读取 Windows `tasklist /FO CSV /NH`，仅匹配游戏进程映像名（不区分大小写）；无匹配或检测失败返回 `{"running": false, "processes": []}`。`running=true` 时，桌面窗口前端调用 `window.pywebview.api.minimize_window()` → 桌面壳 `DesktopApp.minimize_after_game_start()` → 最小化到任务栏并记录「检测到【数据删除】进程已启动，自动最小化窗口到任务栏」。桌面壳通过 pywebview 的 JS API 暴露 `minimize_window`；浏览器控制台没有该 API，因此不轮询也不最小化。检测轮询最多 180 秒；再次点击启动会重置轮询。
+后端读取 Windows `tasklist /FO CSV /NH`，仅匹配游戏进程映像名（不区分大小写）；无匹配或检测失败返回 `{"running": false, "processes": []}`。`running=true` 时，桌面窗口前端调用 `window.pywebview.api.minimize_window()` → 桌面壳 `DesktopApp.minimize_after_game_start()` → 最小化到任务栏并记录「检测到【数据删除】进程已启动，自动最小化窗口到任务栏」。`minimize_window` 由桌面壳通过 pywebview 的 JS API 暴露，只有桌面窗口内嵌界面会轮询并自动最小化。检测轮询最多 180 秒；再次点击启动会重置轮询。
 
 ### 4.5 今日任务与社区任务人工验证
 
@@ -221,10 +239,10 @@ main.py
 
 ### 4.6 权限与鉴权边界
 
-- 本机回环（桌面窗口、本机浏览器）无需 Web 密码，可直接读取桌面信息、保存桌面设置、启动游戏。
-- 监听外网（`web.host` 非回环）时，`/api/*` 仍先要求 Web 会话登录；但即使已登录，`POST /api/desktop/settings` 和 `POST /api/desktop/launch-game` 对非回环客户端也返回 403；`GET /api/desktop/info` 登录后可读，但 `local=false`，前端据此禁用按钮/输入。
-- 不要把桌面窗口或回环 Web 控制台通过端口转发、反向代理暴露给不可信网络；也不要在不可信网络使用 `--host 0.0.0.0`。
-- `local` 取决于 HTTP 连接的对端地址（`client_address`）；若由本机反向代理接入，代理看到的来源可能是回环地址，不会自动变成 `local=false`。因此安全边界是「不要把回环端口交给不可信代理」，而不是只依赖 `local` 标记。
+- 桌面后端固定只监听 `127.0.0.1`：`WebApp` 构造与 `create_server()` 拒绝非回环监听地址，`Handler` 对所有 GET/POST（含静态资源）先执行 `_require_local()`；非回环客户端一律 `403 {"ok": false, "error": "仅允许本机访问"}`。
+- 服务没有登录页、会话 Cookie、密码认证、外网/LAN 监听或独立浏览器入口；`GET /api/desktop/info`、`POST /api/desktop/settings`、`/api/desktop/launch-game`、`/api/daily-note*` 等所有路由都直接受这层回环校验保护，不需要先登录。正常回环请求的 `local` 为 `true`；界面仍保留 `local=false` 的只读/禁用兜底。
+- 不要把桌面回环端口通过端口转发、反向代理或隧道暴露给不可信网络。`local` 取决于 HTTP 连接的对端地址（`client_address`）；若由本机反向代理接入，代理看到的来源可能显示为回环，不会自动变成 `local=false`。因此安全边界是「不要把回环端口交给不可信代理」，而不是只依赖 `local` 标记。
+- 旧配置里的 `web` 段（旧监听地址、端口与密码哈希）在加载时自动丢弃，`config.example.yaml` 已无该段；请勿再手工写入或依赖它。
 
 ## 5. Ex_M 集成
 
@@ -232,7 +250,7 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 - 源码仓库 **不包含** `ex_m/`（`.gitignore` 已忽略）；开发机需要本地准备 `ex_m/Release/`（至少 `loader.release.exe` 与 `config`）；
 - 构建时 `packaging/build_windows.py` 会把本地 `ex_m/Release` 复制到 `dist/MoMoLauncher/ex_m/Release`，Inno Setup 再把它放进安装包；公开 Release 的安装包因此包含 Ex_M；
-- Ex_M 未签名，可能触发杀毒软件/SmartScreen 提示；请只从本项目公开 Release 获取，自行评估第三方程序风险。应用不会修改 Ex_M 除 `gamepath` 外的配置，也不自动更新它。
+- Ex_M 未签名，可能触发杀毒软件/SmartScreen 提示；请只从本项目公开 Release 获取，自行评估第三方程序风险。应用只按「桌面设置」修改 Ex_M `Release/config` 的 `gamepath`、`fpsvalue`、`ndither`、`hideuid` 四项，不改其它键，也不自动更新 Ex_M。
 
 **目录解析顺序**（`core/desktop.py`）：
 
@@ -244,23 +262,33 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 **`Release/config` 的 `gamepath`**：`key=value` 文本格式。读取取第一条 `gamepath`（去掉引号）；写入时只替换该行（重复行合并为第一条），没有则追加；保留其它行、注释与 CRLF/LF 风格。文件不存在时不会创建，API 返回 400。默认随包配置可能含开发机路径，朋友使用前需要在「桌面设置」改成自己的 `【数据删除】.exe` 路径。
 
-**启动参数**：等价于在 `ex_m/Release` 目录直接运行 `loader.release.exe`（无参数、独立进程）；应用不向它传游戏路径参数，路径由 Ex_M 读取自身 `config` 的 `gamepath` 决定。
+**`Release/config` 的 Ex_M 启动选项**：与 `gamepath` 同为 `key=value` 行，由桌面设置的三项控件读写（`core/desktop.py` 的 `read_exm_options()`、`write_exm_options()`、`write_exm_config()`、`validate_exm_options()`）：
+
+| 键 | 允许值 | 含义 |
+| --- | --- | --- |
+| `fpsvalue` | 1–1000 的整数 | 帧率上限（FPS）；界面建议按显示器刷新率填写 60 / 120 / 144 / 240。1–1000 是本程序/界面的校验范围，具体生效范围与兼容性以随包 Ex_M 版本为准 |
+| `ndither` | `0` / `1` | 1 = 完全去除虚化，0 = 保留默认虚化 |
+| `hideuid` | `0` / `1` | 1 = 隐藏 UID，0 = 显示 |
+
+读取时每个键取第一条匹配行；键缺失或值非法时该字段为 `null`，界面显示为空/未勾选，用户仍可按项填写保存。写入只改提交的键：已有键替换第一次出现的位置并折叠后续重复行，缺失键追加到末尾，保留其它行、注释与 CRLF/LF 换行风格；文件不存在时不会创建，API 返回 400。`Release/config` 不存在时 `exm_config_available=false`、`exm_options=null`，界面整组禁用并提示。保存后**下次通过「启动【数据删除】」启动时生效**：Ex_M 在启动时读取自身 `config`；正在运行的游戏不会被热改，保存设置也不会重启游戏。界面只提交实际改动的字段，缺失或非法的旧值不会阻止保存其它项；`config.yaml` 不保存 `exm_options`。上述三项只是写入 Ex_M `config` 的键；它们是否被采用、采用范围和兼容性取决于随包 Ex_M 的版本，本项目不修改或更新 Ex_M。
+
+**启动参数**：等价于在 `ex_m/Release` 目录直接运行 `loader.release.exe`（无参数、独立进程）；应用不向它传游戏路径或启动选项参数，路径与 `fpsvalue`/`ndither`/`hideuid` 都由 Ex_M 读取自身 `config` 决定。
 
 ## 6. 更新机制（Release 检查 + 安装版一键更新）
 
 - 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`；Atom 不提供资产列表，但按本项目固定的 `v<版本>`/`MoMoLauncher-Setup-<版本>.exe`/`SHA256SUMS.txt` 命名约定补出同一 Release 的下载与校验地址，因此限流时仍可一键更新（实际资产缺失时下载失败并转手动下载）。
-- 版本取 `momolauncher.__version__`（当前 `12241`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12241`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
+- 版本取 `momolauncher.__version__`（当前 `12242`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12242`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
 - `GET /api/update/status` 返回 `local`、`status`、`message`、`last_error`、`next_check_at`、`config`、`check`（含 `has_update/current/latest/release_name/published_at/html_url/release_url/download_url/checksum_url/notes/published`）、`install_supported` 与 `install`（`status/latest/progress/downloaded/total/message/error`，字节单位）。`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 仍是只读的手动下载指引。
 - **安装版一键更新**（`install_supported=true` 当且仅当冻结版且 exe 目录有 `unins000.exe`；源码/非安装版为 false）：前端仅在 `has_update && install_supported && download_url` 为 `.exe 且 checksum_url 非空时显示「一键更新到 v…」，并保留「前往下载」。
   1. `POST /api/update/install`（body `{}`，**仅本机回环可调用**）读取最近一次 `check`，立即返回 `{ok:true,...install}` 并后台执行；已有更新进行中返回 409，无新版本/非安装版/缺校验/地址不合法返回 400；`GET /api/update/install-status` 供约 700ms 轮询。
   2. 只允许 `https://github.com` 及 GitHub 资产重定向域名（`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`github-releases.githubusercontent.com`）；先下载 `SHA256SUMS.txt`，再流式下载 `MoMoLauncher-Setup-<版本>.exe`（≤300MB），要求文件名校验值存在且 SHA-256 完全匹配；任一步失败都不执行安装包。
   3. 校验通过后，在系统临时目录生成 `run_update.ps1`（含安装包、日志、当前安装目录与 exe 路径的固定值），用 `System.Diagnostics.ProcessStartInfo` + `UseShellExecute=false` 在安装包退出后直接启动 Inno 安装器（避免未签名安装包的「打开文件 - 安全警告」弹窗卡住），参数为 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="<当前 exe 目录>" /LOG="<临时日志>"`，等待最长 5 分钟。
-  4. 辅助脚本等待 2 秒让主程序退出；安装完成后启动 `<当前 exe 目录>\MoMoLauncher.exe` 并清理临时目录；失败时写 `install.log`、弹窗提示手动下载，并尽量启动旧版。桌面壳通过 `WebApp.quit_callback = DesktopApp._quit_for_update` 正常销毁窗口并退出（不走“关闭=最小化”）；浏览器模式（安装版 exe `serve`）无桌面回调时以 `os._exit(0)` 结束服务进程。
+  4. 辅助脚本等待 2 秒让主程序退出；安装完成后启动 `<当前 exe 目录>\MoMoLauncher.exe` 并清理临时目录；失败时写 `install.log`、弹窗提示手动下载，并尽量启动旧版。桌面壳通过 `WebApp.quit_callback = DesktopApp._quit_for_update` 正常销毁窗口并退出（不走“关闭=最小化”）；回调不可用时更新器以 `os._exit(0)` 兜底结束本地服务进程。
   5. 一键更新**只下载安装包与校验文件，不发送账号数据**；安装器不包含 `config.yaml`/`data/`/`logs/`，覆盖安装保留本机数据；更新包未做代码签名验证（仅 SHA-256 完整性校验），只从固定 GitHub 仓库读取地址。
 - 发现新版本时：安装版可点「一键更新」，也可手动打开 Release 下载覆盖安装；源码/非安装版/Release 缺少 `SHA256SUMS.txt` 或资产命名不符时只能手动下载。**`12240 → 12241` 是首次带一键更新的版本，12240 不含此功能，必须手动安装一次 12241；从 12241 起后续版本可一键更新。**
 - 启动时若 `update.check_on_start=true` 会做一次静默检查，之后按 `check_interval_hours`（默认 6）后台检查；自动检查只读发布信息，不下载、不安装、不重启，也不会在未点击按钮时启动安装器。`update` 配置只保留 `check_on_start` 与 `check_interval_hours`。
 - 命令行：`MoMoLauncher.exe update`（或源码 `uv run python main.py update`）打印当前版本、最新版本与 Release/下载地址；`update --check` 只检查。没有 `--mirror`/`--ghcr-mirror`/`--force` 等旧选项。
-- 检查失败（断网、代理、GitHub 403/429 限流、仓库尚无 Release、接口返回异常）会在界面/CLI 显示中文错误；可稍后重试，或直接打开 `https://github.com/MoMo-chan-987/MoMoL-r/releases` 手动查看。历史 Release 会保留（`v12240`、`v12241`…），不会被后续版本覆盖或删除。
+- 检查失败（断网、代理、GitHub 403/429 限流、仓库尚无 Release、接口返回异常）会在界面/CLI 显示中文错误；可稍后重试，或直接打开 `https://github.com/MoMo-chan-987/MoMoL-r/releases` 手动查看。历史 Release 会保留（`v12240`、`v12241`、`v12242`…），不会被后续版本覆盖或删除。
 
 ## 7. 构建、安装包与发布
 
@@ -287,14 +315,14 @@ uv run python packaging/build_windows.py --skip-exe
 2. 将本地 `ex_m/Release` 复制到 `dist/MoMoLauncher/ex_m/Release`（缺失会报错退出）。
 3. 编译 `installer/MoMoLauncher.iss`，生成 `release/MoMoLauncher-Setup-<version>.exe`，并写 `release/SHA256SUMS.txt`（对 `release/*.exe` 逐个计算 SHA-256）。
 
-构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12241.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
+构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12242.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
 
 ### 7.3 Inno Setup 安装包
 
 `installer/MoMoLauncher.iss` 的关键行为：
 
 - 默认目录 `{localappdata}\Programs\MoMoLauncher`（当前用户安装，`PrivilegesRequired=lowest`，无需管理员）；`ArchitecturesAllowed=x64compatible`；`AppId` 固定 GUID，`UsePreviousAppDir=yes`；
-- 安装 `dist/MoMoLauncher/*`，并复制 `README.md`、`docs/desktop.md`；许可页为 `LICENSE`，安装前说明为 `packaging/install-info.txt`；中文/英文语言；
+- 安装 `dist/MoMoLauncher/*`，并复制 `README.md`、`docs/desktop.md`、`docs/privacy.md`；许可页为 `LICENSE`，安装前说明为 `packaging/install-info.txt`；中文/英文语言；
 - 创建开始菜单快捷方式；桌面快捷方式为可选任务（默认勾选/`checkedonce`）；`AppMutex=Local\MoMoLauncher.SingleInstance` 与桌面单实例互斥量一致；安装结束可选启动程序；
 - 卸载时删除 `{app}\data`、`{app}\logs`、`{app}\config.yaml`、`{app}\desktop-state.json`、`{app}\desktop-ipc.json` 与 `{app}\ex_m`（连同程序文件）。**卸载会删除账号、配置、日志与窗口状态；请先备份。**
 
@@ -302,19 +330,19 @@ uv run python packaging/build_windows.py --skip-exe
 
 ### 7.4 发布流程（当前为手动）
 
-1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12241`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
+1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12242`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
 2. 运行测试（§7.1）并清理/确认不提交 `ex_m/`、`config.yaml`、`data/`、`logs/`、`release/` 等；
 3. 执行 `uv run python packaging/build_windows.py`，核对 `release/MoMoLauncher-Setup-<version>.exe` 与 `release/SHA256SUMS.txt`；
-4. 提交版本改动，创建并推送 tag（例如 `v12241`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
+4. 提交版本改动，创建并推送 tag（例如 `v12242`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
 5. 应用内更新检查读取 `/releases/latest`；发布后打开「版本更新」面板或运行 `update --check` 验证。安装版从 `12241` 起可在面板点「一键更新」；首个 `12240 → 12241` 需手动覆盖安装；
 6. 发布前运行 `privacy_guard.py --release`；上传后核对公开资产只含安装包与 `SHA256SUMS.txt`、哈希一致。旧的 Docker/GHCR/GitHub Actions 部署与自更新不参与本桌面版的发布链路。
 
 ## 8. 安全与隐私边界
 
-- **本机工具**：桌面后端只绑定 `127.0.0.1`；桌面写 API（保存设置、启动游戏）只接受回环客户端，非回环请求 403。`serve` 若监听外网必须设置 Web 密码，且桌面写 API 对外网登录用户仍不可用；不要把回环端口转发到公网。
-- **无遥测**：本项目不设服务器、不上传账号/日志/设备信息到作者；唯一的外部请求是【数据删除】/【数据删除】官方接口、GitHub Releases 更新检查、Web 端 Geetest（`static.geetest.com`）与用户在浏览器中打开的外部链接。Ex_M 的联网行为由该第三方程序自身决定，请自行评估。
+- **本机工具**：桌面后端只绑定 `127.0.0.1`；HTTP 入口对所有 GET/POST（含静态资源）先做回环校验，非回环一律 `403 {"ok": false, "error": "仅允许本机访问"}`。服务没有登录会话、密码认证、LAN/外网监听或独立浏览器入口；不要把回环端口通过端口转发/反向代理暴露给不可信网络。
+- **无遥测**：本项目不设服务器、不上传账号/日志/设备信息到作者；唯一的外部请求是【数据删除】/【数据删除】官方接口、GitHub Releases 更新检查、桌面界面内 Geetest（`static.geetest.com`）与用户通过系统默认浏览器打开的外部链接。Ex_M 的联网行为由该第三方程序自身决定，请自行评估。
 - **本地明文数据**：`config.yaml`、`data/credentials.yaml`、`logs/`、`desktop-state.json` 等都是本地明文/普通文件；请限制 Windows 账户访问、不要把程序目录放在共享位置。发布 issue/日志前脱敏账号名、UID、昵称、Cookie、stoken、device_fp 等。
-- **公开仓库与公开 Release**：仓库只包含源码、文档与构建脚本，不包含 `ex_m/`、真实配置/凭证或用户数据；Release 的安装包会附带 Ex_M（第三方未签名）。下载时请核对 `SHA256SUMS.txt`（`certutil -hashfile MoMoLauncher-Setup-12241.exe SHA256` 或 PowerShell `Get-FileHash`）；只从本项目公开 Release 获取。
+- **公开仓库与公开 Release**：仓库只包含源码、文档与构建脚本，不包含 `ex_m/`、真实配置/凭证或用户数据；Release 的安装包会附带 Ex_M（第三方未签名）。下载时请核对 `SHA256SUMS.txt`（`certutil -hashfile MoMoLauncher-Setup-12242.exe SHA256` 或 PowerShell `Get-FileHash`）；只从本项目公开 Release 获取。
 - **外部链接**：桌面窗口只通过 `open_external` 把 `http(s)` 链接交给系统浏览器；不会在桌面 WebView 中打开任意网页。更新检查只读取公开 Release API，不执行 Release 中的任何脚本。
 - **账号风险**：自动化签到、验证码/风控与「启动【数据删除】」涉及第三方程序，使用风险自担；本项目不承诺绕过【数据删除】风控。Ex_M 仅随安装包提供，不从源码仓库获取。
 
@@ -323,21 +351,23 @@ uv run python packaging/build_windows.py --skip-exe
 | 项目 | MoMoLauncher |
 | --- | --- |
 | 形态 | 独立桌面版（WebView2 窗口 + 托盘 + 安装包），原项目与旧快捷方式不动 |
-| 入口 | 无参数/`desktop`/`--autostart` 进桌面；`serve --open-browser` 保留浏览器控制台；CLI 保留 |
+| 入口 | 无参数/`desktop`/`--autostart` 进桌面窗口；CLI 保留（`init/login/run/show/note/daily-note/update`）；独立浏览器入口已移除（12242） |
+| Web 界面 | 12241 曾支持独立浏览器 Web UI；12242 已移除独立浏览器访问，只保留 WebView2 桌面窗口内嵌的本地界面（`momolauncher/webui/` + `service/web.py` 回环后端，不能删除，否则桌面白屏）；内嵌界面继续随版本更新 |
 | 数据位置 | 程序目录旁（便携）；首次全新空白，不复制旧项目配置/凭证/日志 |
 | 保留游戏 | 国服【数据删除】、【数据删除】、【数据删除】；云游戏：【数据删除】、【数据删除】；BBS 保留【数据删除】、大别野、【数据删除】、【数据删除】、【数据删除】 |
-| 移除内容 | 国际服 【数据删除】；【数据删除】、【数据删除】、【数据删除】、【数据删除】；全部推送/QQ/OneBot；旧 Git/GHCR/Docker 自更新与镜像；旧上游 Docker/GitHub Actions 部署不再是本桌面版安装方式 |
-| 新增桌面能力 | 关闭行为、托盘、单实例、窗口记忆、开机自启（安装版）、桌面设置、启动【数据删除】（Ex_M，启动后自动最小化）、首页便笺预览与「今日任务」、紫藤/雾粉主题；见 §4.5 与 daily-note |
+| 移除内容 | 国际服 【数据删除】；【数据删除】、【数据删除】、【数据删除】、【数据删除】；全部推送/QQ/OneBot；旧 Git/GHCR/Docker 自更新与镜像；独立浏览器 Web UI 与旧浏览器启动脚本（12242）；旧上游 Docker/GitHub Actions 部署不再是本桌面版安装方式 |
+| 新增桌面能力 | 关闭行为、托盘、单实例、窗口记忆、开机自启（安装版）、桌面设置（关闭行为、自启、游戏路径、Ex_M 启动选项）、启动【数据删除】（Ex_M，启动后自动最小化）、首页便笺预览与「今日任务」、紫藤/雾粉主题；见 §4.5 与 daily-note |
 | 更新 | 公开 Release 检查；历史 Release 保留；安装版（12241+）支持下载+SHA-256 校验+静默安装+自动重启的一键更新；源码/非安装版仍手动下载；`update` CLI 只读 |
-| 验证码 | 自动识别（打码狗/自定义接口）已移除；Web 人工 Geetest 保留并扩展到【数据删除】社区任务 `1034`（自动弹窗、通过后重试一次）；便笺 `1034` 与登录 AIGIS 人工链路保留 |
+| 验证码 | 自动识别（打码狗/自定义接口）已移除；桌面界面人工 Geetest 保留并扩展到【数据删除】社区任务 `1034`（自动弹窗、通过后重试一次）；便笺 `1034` 与登录 AIGIS 人工链路保留 |
 
 ## 10. 已知限制
 
 - 仅 Windows 11 x64；依赖系统 Edge WebView2 Runtime（未随包内置固定版本）；安装包与 Ex_M 均未签名，SmartScreen/杀毒软件可能提示。
-- 桌面单实例只约束桌面入口；`serve` 浏览器模式可另开，但共享同一目录数据时不要同时修改配置/账号。端口被占用时浏览器模式会顺延；桌面模式使用随机回环端口。
+- 桌面单实例只约束桌面入口；12242 起没有可单独启动的浏览器/服务入口或第二个并行实例。不要在同一程序目录并行运行旧版本或手工副本，避免同时写 `config.yaml`/`data/`。桌面模式使用随机回环端口；`LocalHTTPServer` 仍会在 `port..port+29` 内顺延。
 - 托盘依赖 Windows 通知区域；图标可能被折叠到溢出面板。托盘创建失败时只记录日志；`--autostart` 下会退化显示主窗口。
-- `gamepath` 以 Ex_M 读取的值为准；路径必须是本机存在的 `.exe`。修改只在保存时写入 Ex_M `config`；不校验该 exe 是否真是【数据删除】、不保证与 Ex_M 版本兼容。
+- `gamepath` 与 `fpsvalue`/`ndither`/`hideuid` 以 Ex_M 读取的值为准；`gamepath` 必须是本机存在的 `.exe`，帧率上限必须是 1–1000 的整数，两个开关只能是 `0`/`1`。修改只在保存时写入 Ex_M `config`，下次通过「启动【数据删除】」生效；不校验该 exe 是否真是【数据删除】、不保证与 Ex_M 版本兼容。
 - Ex_M 是第三方程序：源码仓库不含、行为/更新/兼容性不由本项目保证；缺失或被删除时启动按钮禁用。
+- 独立浏览器 Web UI 不再提供（12242）；不能用浏览器访问桌面界面，这是设计边界，不是故障。`momolauncher/webui/` 的静态资源与 `service/web.py` 的本地回环服务是桌面窗口本体，删除或绕过会导致白屏/界面不可用。
 - 更新检查依赖 GitHub 可达与仓库已有公开 Release；不检查 prerelease/draft。一键更新仅在安装版且 Release 同时提供安装包与 `SHA256SUMS.txt` 时可用；GitHub API 限流回退 Atom 时按固定命名约定补出资产地址，仍可尝试一键更新（若资产缺失/命名不符则失败并转手动下载）。自动检查本身不下载/不安装，需用户点击「一键更新」。
 - 一键更新做整包覆盖、不做增量更新、代码签名验证或自动回滚（仅校验 SHA-256 完整性）；首次 `12240 → 12241` 需手动安装；如一键更新失败，辅助脚本会提示手动下载并尽量重启旧版，覆盖安装前仍建议备份 `config.yaml`/`data/`。
 - 【数据删除】社区任务人工 Geetest 依赖 `static.geetest.com` 脚本可达；取消/180 秒超时/验证失败会把该项记为失败并继续其余任务；每次 1034 只人工重试一次，不自动打码、不循环。游戏内签到/游戏社区签到的 1034 仍按失败跳过处理。
@@ -349,13 +379,14 @@ uv run python packaging/build_windows.py --skip-exe
 | --- | --- |
 | SmartScreen 提示「Windows 已保护你的电脑」 | 安装包未签名；点「更多信息」→「仍要运行」。核实来自本项目公开 Release 与 `SHA256SUMS.txt`；不要关闭系统防护 |
 | 双击没窗口、只有托盘图标（或什么都没有） | 检查任务栏/通知区域溢出面板；托盘菜单「打开主界面」。`--autostart` 启动会隐藏到托盘；托盘失败会显示窗口。查看 `logs/desktop.log`、`logs/desktop-error.log` |
-| 提示缺少 WebView2 / 窗口白屏 | Win11 通常自带 Edge WebView2 Runtime；缺失或损坏时安装 Microsoft Edge WebView2 Runtime 后重启。查看 `logs/desktop-error.log` |
+| 提示缺少 WebView2 / 窗口白屏 | Win11 通常自带 Edge WebView2 Runtime；缺失或损坏时安装 Microsoft Edge WebView2 Runtime 后重启。查看 `logs/desktop-error.log`。若自行裁剪过程序文件，确认没有删除 `momolauncher/webui/` 或本地回环服务（它们是桌面界面本体，删除会白屏） |
 | 再次双击启动没反应/旧窗口不出现 | 桌面版是单实例：第二次启动应唤醒已有窗口；在任务栏/托盘找。若仍不行，先退出旧实例（托盘「退出 MoMoLauncher」或任务管理器），再启动；`desktop-ipc.json` 是运行时文件，勿手工伪造 token |
-| 端口被占用 | 桌面模式每次取随机空闲回环端口，通常不会冲突；浏览器 `serve` 会从 `web.port`（默认 5890）向后尝试并打印实际地址。不要同时启动两个会写同一份配置的进程 |
-| 浏览器控制台访问 `http://127.0.0.1:5890` 无响应 | 看终端日志/启动横幅中的实际端口；确认程序未退出；`serve` 未被其它程序占用端口 |
-| 外网打开控制台却点不了桌面设置/启动【数据删除】 | 桌面写 API 仅允许回环；登录后 `GET /api/desktop/info` 会显示 `local=false`。请在桌面窗口或本机浏览器操作，或不要通过反向代理暴露 |
+| 端口被占用 | 桌面模式每次在启动时探测随机空闲回环端口，`LocalHTTPServer` 在 `port..port+29` 内顺延，通常不会冲突；实际地址见 `logs/desktop.log`/`logs/momolauncher.log` 的「本地界面服务」行。不要同时启动两个会写同一份配置的进程 |
+| 想从浏览器打开界面 / 旧地址打不开 | 12242 已移除独立浏览器 Web UI、固定监听端口与自动打开浏览器；请直接启动桌面窗口。`momolauncher/webui/` 仍作为桌面内嵌界面随包分发，不是被删除 |
+| 提示「仅允许本机访问」/ 其他设备打不开 | 服务只绑定 `127.0.0.1` 并拒绝非回环请求（403），不提供 LAN/外网监听、密码登录或独立浏览器入口；不要通过端口转发/反向代理暴露回环端口，请在运行 MoMoLauncher 的本机桌面窗口操作 |
 | 启动【数据删除】按钮灰色或提示 Ex_M 未找到 | 安装版应带 `ex_m/Release`；检查安装目录是否被杀软隔离/删除。源码模式把 `ex_m/Release/loader.release.exe` 放到项目根（或用 `MOMOLAUNCHER_EXM_DIR` 指向包含它的目录/其上级） |
 | 启动【数据删除】报「路径无效或未设置」 | 在「桌面设置」填入存在的 `【数据删除】.exe` 完整路径并保存；确认 Ex_M `Release/config` 存在且可写；支持带引号的复制路径（保存时会去掉成对引号） |
+| Ex_M 启动选项为空、置灰或保存失败 | 先看 `exm_available`/`exm_config_available`：未找到 Ex_M 或 `Release/config` 时整组禁用；配置存在但某个键缺失/非法时对应字段为空/未勾选，可按项填写保存。`fpsvalue` 必须是 1–1000 的整数，`ndither`/`hideuid` 只能是 0/1；写失败看 `Release/config` 是否可写或 API 返回的 400 信息。保存后需在下一次通过「启动【数据删除】」时生效 |
 | 点击启动后没有反应 / 提示需要管理员授权 | Ex_M 的 loader 要求管理员权限；请在 Windows 弹出的 UAC 提示中选择「是」。取消后界面会提示已取消或未获授权，可再次点击重试；不要用「以管理员身份运行整个 MoMoLauncher」来绕过，程序自身不需要管理员权限 |
 | 杀毒软件报毒/隔离 | PyInstaller 单文件与未签名 Ex_M 可能误报；只从公开 Release 下载并核对 SHA256。不要把安全软件完全关闭；确认为误报后再恢复到信任区 |
 | 检查更新失败 | 确认能访问 GitHub API；网络/代理超时、GitHub 403/429 限流、尚未发布 Release 都有中文提示；稍后重试或直接打开 Releases 页面。`update --check` 同样只读 |
@@ -365,10 +396,10 @@ uv run python packaging/build_windows.py --skip-exe
 
 ## 12. 维护参考
 
-> 以下源码与测试链接是仓库内路径；安装包只附带 `README.md` 与本文（`docs/desktop.md`），完整源码、测试与 `docs/daily-note.md` 请在 GitHub 仓库查看。
+> 以下源码与测试链接是仓库内路径；安装包附带 `README.md`、本文（`docs/desktop.md`）与 `docs/privacy.md`，完整源码、测试与 `docs/daily-note.md` 请在 GitHub 仓库查看。
 
 - 源码：[`../main.py`](../main.py)、[`../momolauncher/desktop/app.py`](../momolauncher/desktop/app.py)、[`../momolauncher/desktop/single_instance.py`](../momolauncher/desktop/single_instance.py)、[`../momolauncher/core/desktop.py`](../momolauncher/core/desktop.py)、[`../momolauncher/core/updater.py`](../momolauncher/core/updater.py)
 - 构建与安装：[`../packaging/build_windows.py`](../packaging/build_windows.py)、[`../packaging/version_info.txt`](../packaging/version_info.txt)、[`../packaging/install-info.txt`](../packaging/install-info.txt)、[`../installer/MoMoLauncher.iss`](../installer/MoMoLauncher.iss)
 - 配置与入口：[`../config.example.yaml`](../config.example.yaml)、[`../pyproject.toml`](../pyproject.toml)、[`../.gitignore`](../.gitignore)
-- 测试：[`../tests/test_desktop_shell.py`](../tests/test_desktop_shell.py)（窗口几何、IPC、JS API、入口分发）、[`../tests/test_desktop_backend.py`](../tests/test_desktop_backend.py)（桌面 API、回环限制、Ex_M/gamepath、自启、更新接口）、[`../tests/test_updater_release.py`](../tests/test_updater_release.py)（Release 解析/引导）、[`../tests/test_launcher.py`](../tests/test_launcher.py)（`web_console_url`、`--open-browser`、启动器）、[`../tests/test_pruning.py`](../tests/test_pruning.py)（功能裁剪/旧配置兼容）；`tests/` 下其余便笺/预览用例。实际数量和通过情况以 `uv run python -m unittest discover -s tests` 输出为准
+- 测试：[`../tests/test_desktop_shell.py`](../tests/test_desktop_shell.py)（窗口几何、IPC、JS API、入口分发）、[`../tests/test_desktop_backend.py`](../tests/test_desktop_backend.py)（桌面 API、回环限制、Ex_M 启动选项/gamepath、自启、更新接口）、[`../tests/test_updater_release.py`](../tests/test_updater_release.py)（Release 解析/引导）、[`../tests/test_launcher.py`](../tests/test_launcher.py)（`local_app_url`、旧浏览器/密码符号与入口已移除）、[`../tests/test_preview_launcher_qa.py`](../tests/test_preview_launcher_qa.py)（首页预览契约、回环校验、端口顺延与文档一致性）、[`../tests/test_pruning.py`](../tests/test_pruning.py)（功能裁剪/旧配置兼容，含旧 `web` 段丢弃）；`tests/` 下其余便笺/预览用例。实际数量和通过情况以 `uv run python -m unittest discover -s tests` 输出为准
 - 便笺协议与 `1034` 人工验证：[daily-note.md](https://github.com/MoMo-chan-987/MoMoL-r/blob/main/docs/daily-note.md)；许可与免责声明：[README.md](../README.md)

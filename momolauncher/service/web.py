@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""本地 Web 控制台。"""
+"""桌面版本地回环后端：为 WebView2 内嵌界面提供静态资源与本地 API。
+
+从 12242 起不再提供独立浏览器 Web 控制台、外网监听或密码认证；服务固定仅监听
+``127.0.0.1``，并拒绝非回环客户端。这里的「内嵌界面」是桌面窗口自身的渲染层。
+"""
 
 from __future__ import annotations
 
@@ -17,7 +21,6 @@ import secrets
 import subprocess
 import threading
 import time
-import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http import HTTPStatus
@@ -46,7 +49,7 @@ from ..core.config import (
     validate_unique_account_uids,
 )
 from ..core.http import ApiClient
-from ..core.logs import append_log, configure_logger, format_line, print_startup_banner
+from ..core.logs import append_log, configure_logger, format_line
 from ..core.profile import fetch_avatar_url
 from ..tasks.daily_note import (
     DailyNoteError,
@@ -84,30 +87,6 @@ UPDATE_PAGE_CHECK_COOLDOWN_SECONDS = 30.0
 NOTE_VERIFICATION_TTL_SECONDS = 600
 NOTE_CHALLENGE_TTL_SECONDS = 300
 
-# ---------------------------------------------------------------------------
-# 密码认证工具
-# ---------------------------------------------------------------------------
-AUTH_COOKIE = "myq_token"
-
-
-def hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
-
-
-def is_hashed_password(value: str) -> bool:
-    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
-
-
-def check_password(password: str, stored_hash: str) -> bool:
-    if not stored_hash:
-        return False
-    return secrets.compare_digest(hash_password(password), stored_hash)
-
-
-def is_external_host(host: str) -> bool:
-    return host not in ("127.0.0.1", "localhost", "::1")
-
-
 # 兑换失败后读取下次开抢时间的尝试次数（两次之间隔 1 秒）
 NEXT_TIME_LOOKUP_TRIES = 3
 
@@ -121,11 +100,12 @@ def summarize_exchange_result(result: dict[str, Any]) -> str:
 
 class WebApp:
     def __init__(self, config_path: pathlib.Path, host: str = "127.0.0.1", port: int = 5890) -> None:
+        if not desktoplib.loopback_client(host):
+            raise ValueError("仅支持本机回环监听")
         self.config_path = config_path
         self.config = load_config(config_path)
         self.host = host
         self.port = port
-        self._ensure_password_hashed()
         self.log_file = log_path(config_path, self.config)
         configure_logger(self.log_file)
         self.lock = threading.RLock()
@@ -140,7 +120,6 @@ class WebApp:
             self.run_shop_exchange_plan,
             lambda message: self.log(message, "exchange"),
         )
-        self._sessions: dict[str, float] = {}
         # 实时便笺 1034 人工验证：id -> 待提交的验证任务；账号名 -> (challenge, 到期 monotonic)
         self._note_verifications: dict[str, dict[str, Any]] = {}
         self._note_challenges: dict[str, tuple[str, float]] = {}
@@ -177,66 +156,6 @@ class WebApp:
             quit_callback=self._quit_for_update,
         )
         self._server: ThreadingHTTPServer | None = None
-
-    def _ensure_password_hashed(self) -> None:
-        web = self.config.get("web", {})
-        password = str(web.get("password", ""))
-        if password and not is_hashed_password(password):
-            web["password"] = hash_password(password)
-            save_config(self.config_path, self.config)
-
-    @property
-    def need_auth(self) -> bool:
-        # 本机回环访问（桌面壳 / localhost 浏览器）无需密码，开箱即用；
-        # 只有监听外网地址（如 0.0.0.0 / 局域网 IP）时才要求外网访问密码与会话登录。
-        return is_external_host(str(self.host))
-
-    @property
-    def password_is_set(self) -> bool:
-        return bool(self.config.get("web", {}).get("password", ""))
-
-    def _create_session(self) -> str:
-        token = secrets.token_hex(32)
-        with self.lock:
-            self._sessions[token] = True
-        return token
-
-    def _check_session(self, token: str) -> bool:
-        if not token:
-            return False
-        with self.lock:
-            return token in self._sessions
-
-    def _revoke_session(self, token: str) -> None:
-        with self.lock:
-            self._sessions.pop(token, None)
-
-    def auth_setup(self, password: str) -> str:
-        if self.password_is_set:
-            raise ValueError("密码已设置，不能重复设置")
-        if len(password) < 8:
-            raise ValueError("密码长度至少 8 位")
-        with self.lock:
-            self.config.setdefault("web", {})["password"] = hash_password(password)
-            save_config(self.config_path, self.config)
-        self.log("已设置外网访问密码", "auth")
-        return self._create_session()
-
-    def auth_login(self, password: str) -> str:
-        if not self.need_auth:
-            raise ValueError("当前为内网模式，无需登录")
-        stored_hash = self.config.get("web", {}).get("password", "")
-        if not stored_hash:
-            raise ValueError("密码未设置，请先设置密码")
-        if not check_password(password, stored_hash):
-            raise ValueError("密码错误")
-        return self._create_session()
-
-    def auth_status(self) -> dict[str, Any]:
-        return {
-            "need_auth": self.need_auth,
-            "password_set": self.password_is_set,
-        }
 
     def start(self) -> None:
         self.scheduler.start()
@@ -312,7 +231,7 @@ class WebApp:
 
     def stop(self) -> None:
         # 先唤醒正在等待人工 Geetest 的任务线程，避免退出时白等 180 秒
-        self.task_verification.cancel_all("Web 控制台正在停止")
+        self.task_verification.cancel_all("桌面版正在停止")
         self._update_stop.set()
         self._update_wake.set()
         if self._update_thread and self._update_thread.is_alive():
@@ -600,10 +519,12 @@ class WebApp:
     def update_desktop_settings(self, payload: dict[str, Any], *, local: bool = True) -> dict[str, Any]:
         """``POST /api/desktop/settings``：仅回环客户端可调用。
 
-        支持任意子集的 ``close_behavior`` / ``autostart`` / ``game_path``：
+        支持任意子集的 ``close_behavior`` / ``autostart`` / ``game_path`` / ``exm_options``：
         * close_behavior 必须是三个允许值之一；
         * autostart：仅安装版（Windows 且 frozen）可用，开启时写入 HKCU Run，关闭时删除；
         * game_path：必须是存在的 .exe，校验通过后写入 Ex_M config 的 gamepath 行（保留其它行）。
+        * exm_options：``fpsvalue`` / ``ndither`` / ``hideuid`` 的任意子集，写入 Ex_M config
+          对应行；fpsvalue 为 1–1000 的整数，ndither/hideuid 只能是 0 或 1。
         成功返回 ``{"ok": True, ...与 GET /api/desktop/info 相同字段}``。
         """
 
@@ -616,6 +537,7 @@ class WebApp:
         close_applied = False
         autostart_applied = False
         game_path_applied = False
+        exm_options_applied = False
         new_close = str(current.get("close_behavior") or desktoplib.CLOSE_BEHAVIOR_DEFAULT)
         if "close_behavior" in payload:
             value = str(payload.get("close_behavior") or "").strip()
@@ -631,6 +553,7 @@ class WebApp:
             autostart_applied = True
         new_game_path = str(current.get("game_path") or "")
         release_dir: pathlib.Path | None = None
+        exm_updates: dict[str, int] = {}
         if "game_path" in payload:
             validated = desktoplib.validate_game_exe(payload.get("game_path"))
             release_dir = desktoplib.find_exm_release_dir()
@@ -638,17 +561,28 @@ class WebApp:
                 raise ValueError("未找到 Ex_M 配置文件（Release/config），无法写入原神游戏路径")
             new_game_path = validated
             game_path_applied = True
+        if "exm_options" in payload:
+            exm_updates = desktoplib.validate_exm_options(payload.get("exm_options"))
+            if exm_updates:
+                release_dir = release_dir or desktoplib.find_exm_release_dir()
+                if release_dir is None or not (release_dir / desktoplib.EXM_CONFIG_NAME).is_file():
+                    raise ValueError("未找到 Ex_M 配置文件（Release/config），无法修改 Ex_M 选项")
+                exm_options_applied = True
         # 先把有外部副作用的操作做完（注册表 / Ex_M config），全部成功后才保存配置
         if autostart_applied and desktoplib.autostart_supported():
             try:
                 desktoplib.set_autostart_registry(new_autostart)
             except OSError as exc:
                 raise ValueError(f"设置开机自启失败: {exc}") from exc
-        if game_path_applied and release_dir is not None:
+        exm_config_updates: dict[str, Any] = {}
+        if game_path_applied:
+            exm_config_updates["gamepath"] = new_game_path
+        exm_config_updates.update(exm_updates)
+        if exm_config_updates and release_dir is not None:
             try:
-                desktoplib.write_exm_gamepath(release_dir, new_game_path)
+                desktoplib.write_exm_config(release_dir, exm_config_updates)
             except FileNotFoundError as exc:
-                raise ValueError("未找到 Ex_M 配置文件（Release/config），无法写入原神游戏路径") from exc
+                raise ValueError("未找到 Ex_M 配置文件（Release/config），无法写入 Ex_M 配置") from exc
             except OSError as exc:
                 raise ValueError(f"写入 Ex_M 配置失败: {exc}") from exc
         with self.lock:
@@ -668,6 +602,7 @@ class WebApp:
                 ("关闭行为", close_applied),
                 ("开机自启", autostart_applied),
                 ("原神游戏路径", game_path_applied),
+                ("Ex_M 启动选项", exm_options_applied),
             )
             if applied
         ]
@@ -1516,7 +1451,7 @@ class WebApp:
         return {"ok": True, **state}
 
     def _quit_for_update(self) -> None:
-        """一键更新：下载/校验/辅助脚本就绪后让出主程序（桌面壳退出窗口；浏览器模式结束服务进程）。"""
+        """一键更新：下载/校验/辅助脚本就绪后让出主程序（桌面壳保存状态并退出窗口）。"""
 
         callback = self.quit_callback
         if callable(callback):
@@ -1762,35 +1697,33 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         return
 
-    def _get_cookie(self, name: str) -> str:
-        cookie_header = self.headers.get("Cookie", "")
-        for part in cookie_header.split(";"):
-            part = part.strip()
-            if part.startswith(f"{name}="):
-                return part[len(name) + 1:]
-        return ""
-
-    def _is_authenticated(self) -> bool:
-        if not self.app.need_auth:
-            return True
-        token = self._get_cookie(AUTH_COOKIE)
-        return self.app._check_session(token)
-
     def _client_is_local(self) -> bool:
-        """当前请求是否来自回环地址（桌面设置 / 启动游戏 / 桌面信息的 local 判定）。"""
+        """当前请求是否来自回环地址；桌面本地 API 一律只接受回环客户端。"""
         address = self.client_address[0] if self.client_address else ""
         return desktoplib.loopback_client(address)
+
+    def _require_local(self) -> bool:
+        if self._client_is_local():
+            return True
+        # 拒绝前先排空（有界的）请求体，避免客户端发送 JSON 后只收到连接重置而读不到 403。
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except (TypeError, ValueError):
+            length = 0
+        if 0 < length <= 1024 * 1024:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+        self.send_error_json("仅允许本机访问", HTTPStatus.FORBIDDEN)
+        return False
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
         try:
-            if path == "/api/auth/status":
-                self.send_json(self.app.auth_status())
-                return
-            if not self._is_authenticated() and path.startswith("/api/"):
-                self.send_error_json("未登录", HTTPStatus.UNAUTHORIZED)
+            if not self._require_local():
                 return
             if path == "/api/config":
                 self.send_json(self.app.get_config())
@@ -1847,22 +1780,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         try:
+            if not self._require_local():
+                return
             payload = self.read_json()
-            if path == "/api/auth/setup":
-                token = self.app.auth_setup(str(payload.get("password", "")))
-                self.send_json({"ok": True}, set_cookie=token)
-                return
-            if path == "/api/auth/login":
-                token = self.app.auth_login(str(payload.get("password", "")))
-                self.send_json({"ok": True}, set_cookie=token)
-                return
-            # 桌面写操作先天只允许回环客户端：即使未登录 / 监听外网，非回环一律 403
-            if path in ("/api/desktop/settings", "/api/desktop/launch-game") and not self._client_is_local():
-                self.send_error_json("仅允许本机操作", HTTPStatus.FORBIDDEN)
-                return
-            if not self._is_authenticated():
-                self.send_error_json("未登录", HTTPStatus.UNAUTHORIZED)
-                return
             if path == "/api/config":
                 self.app.set_config(payload)
                 self.send_json({"ok": True})
@@ -2076,15 +1996,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("请求体必须是 JSON 对象")
         return data
 
-    def send_json(self, data: dict[str, Any], status: HTTPStatus = HTTPStatus.OK, set_cookie: str = "") -> None:
+    def send_json(self, data: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(raw)))
-        if set_cookie:
-            # 7 天过期 (7 * 24 * 60 * 60 = 604800 秒)
-            self.send_header("Set-Cookie", f"{AUTH_COOKIE}={set_cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -2092,8 +2009,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"ok": False, "error": message}, status=status)
 
 
-def web_console_url(host: str, port: int) -> str:
-    """构造本机浏览器能打开的 Web 控制台 URL（通配监听地址回落到 127.0.0.1）。"""
+def local_app_url(host: str, port: int) -> str:
+    """构造桌面 WebView2 加载的本地回环界面 URL。"""
 
     raw_host = str(host or "").strip()
     if raw_host in ("", "0.0.0.0", "::", "[::]"):
@@ -2107,83 +2024,30 @@ def web_console_url(host: str, port: int) -> str:
     return f"http://{display_host}:{int(port)}"
 
 
-def open_browser_when_ready(
-    url: str,
-    emit: Callable[[str], None] | None = None,
-    delay: float = 0.35,
-) -> threading.Thread:
-    """服务开始监听后在后台打开默认浏览器；失败只记日志，不阻塞 Web 服务。"""
-
-    def run() -> None:
-        if delay > 0:
-            time.sleep(delay)
-        try:
-            opened = webbrowser.open(url, new=2, autoraise=True)
-        except Exception as exc:  # noqa: BLE001 - 浏览器启动失败不能影响服务
-            if emit:
-                emit(f"自动打开浏览器失败: {exc}；请手动访问 {url}")
-            return
-        if not opened and emit:
-            emit(f"未能自动打开浏览器，请手动访问 {url}")
-
-    thread = threading.Thread(target=run, name="momolauncher-open-browser", daemon=True)
-    thread.start()
-    return thread
-
-
-def serve(config_path: pathlib.Path, host: str, port: int, open_browser: bool = False) -> None:
-    app = WebApp(config_path, host, port)
-    Handler.app = app
-    print_startup_banner("MoMoLauncher")
-    app.log(f"正在启动 Web 控制台，配置文件: {config_path.resolve()}", "startup")
-    if is_external_host(host):
-        if not app.password_is_set:
-            app.log("您正在监听外网且尚未设置外网访问密码！首次访问 Web 控制台时请先设置并妥善保管外网访问密码！", "auth")
-        app.log("您设置了监听外网，访问 Web 控制台时将校验外网访问密码，请您妥善保管外网访问密码！", "auth")
-    else:
-        app.log("仅监听本机：本机访问 Web 控制台无需密码（桌面版与 localhost 浏览器均可直接使用）。", "auth")
-    server, actual_port = create_server(host, port)
-    app.port = actual_port
-    app._server = server
-    if actual_port != port:
-        app.log(f"端口 {port} 被占用，已切换到 {actual_port}", "startup")
-    app.start()
-
-    # 显示可访问的地址
-    url = web_console_url(host, actual_port)
-    app.log(f"Web 控制台已启动: {url}", "web")
-    if host == "0.0.0.0":
-        # 外网模式，显示本地访问地址
-        app.log("外网访问请替换为实际 IP 地址", "web")
-    if open_browser:
-        open_browser_when_ready(url, emit=lambda message: app.log(message, "web"))
-
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        app.log("收到退出信号，正在停止 Web 控制台", "startup")
-    finally:
-        app.stop()
-        server.server_close()
-        app.log("Web 控制台已停止", "startup")
-
-
-class WebConsoleHTTPServer(ThreadingHTTPServer):
-    """Web 控制台 HTTP 服务。
+class LocalHTTPServer(ThreadingHTTPServer):
+    """桌面内嵌界面使用的本地回环 HTTP 服务。
 
     Windows 上 ``SO_REUSEADDR`` 允许多个监听者绑定同一端口，会让 ``create_server``
-    误以为端口可用，后启动的实例（--open-browser）打开的其实是旧实例。Windows 上
-    关闭地址复用，让 bind 抛出 10048 并触发端口顺延；POSIX 保留地址复用，便于重启。
+    误以为端口可用；关闭地址复用，让 bind 抛出 10048 并触发端口顺延；POSIX 保留
+    地址复用，便于重启。服务只允许绑定回环地址，不再提供外网访问。
     """
 
     allow_reuse_address = os.name != "nt"
 
 
-def create_server(host: str, port: int) -> tuple[WebConsoleHTTPServer, int]:
+def create_server(host: str, port: int) -> tuple[LocalHTTPServer, int]:
+    if not desktoplib.loopback_client(host):
+        raise ValueError("仅支持本机回环监听")
     last_error: OSError | None = None
     for candidate in range(port, port + 30):
         try:
-            return WebConsoleHTTPServer((host, candidate), Handler), candidate
+            server = LocalHTTPServer((host, candidate), Handler)
+            # port=0 时由系统分配实际端口；FakeServer 测试替身没有 server_address 时回退候选值。
+            try:
+                actual = int(server.server_address[1])
+            except (AttributeError, IndexError, TypeError, ValueError):
+                actual = candidate
+            return server, actual
         except OSError as exc:
             last_error = exc
             winerror = getattr(exc, "winerror", None)

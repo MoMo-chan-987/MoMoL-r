@@ -38,7 +38,6 @@ class BrandAndFeatureTrimTests(unittest.TestCase):
         self.assertIn("github.com/MoMo-chan-987/MoMoL-r", self.html)
         self.assertIn('const GITHUB_REPO_URL = "https://github.com/MoMo-chan-987/MoMoL-r";', self.js)
         self.assertIn('GITHUB_RELEASE_URL = "https://github.com/MoMo-chan-987/MoMoL-r/releases"', self.js)
-        self.assertIn("<h2>MoMoLauncher</h2>", self.js)  # 认证页品牌
         # 旧仓库与旧品牌不得残留；品牌副标题改为与原神签到/便笺相关
         for old in ("Marchen-orz", "MiyoQian", "github.com/Marchen-orz"):
             self.assertNotIn(old, self.all)
@@ -170,6 +169,41 @@ class BrandAndFeatureTrimTests(unittest.TestCase):
         self.assertNotIn("/api/push", server)
         self.assertIn("delete config.push;", self.js)
 
+    def test_star_prompt_removed_completely(self):
+        """12242：首页 Star 引导弹窗连同样式、图标、状态与触发逻辑整体移除。"""
+        for needle in (
+            "momolauncher.starPrompt",
+            "STAR_PROMPT_KEY",
+            "STAR_FIRST_CHECKIN_DELAY_MS",
+            "STAR_REVISIT_DELAY_MS",
+            "STAR_MIN_REVISIT_GAP_MS",
+            "starPrompt",
+            "starPromptOverlay",
+            "star-modal",
+            "data-star-action",
+            "i-star",
+            "觉得 MoMoLauncher 好用吗",
+            "已 Star，不再提示",
+            "去 GitHub 点 Star",
+            "点一颗 Star",
+            "点个 Star",
+            "observeCheckinForStarPrompt",
+            "scheduleStarPrompt",
+            "showStarPromptModal",
+            "queueStarPrompt",
+            "GitHub Star 引导弹窗",
+        ):
+            self.assertNotIn(needle, self.all, f"Star 弹窗残留: {needle}")
+            self.assertNotIn(needle, self.css, f"Star 弹窗样式残留: {needle}")
+        # 图标 sprite 中不再有星形 symbol；仓库链接（普通外链）仍保留
+        self.assertNotIn('<symbol id="i-star"', self.html)
+        self.assertIn('id="i-refresh"', self.html)
+        self.assertIn('class="repo-link"', self.html)
+        # 执行状态同步仍正常调用任务验证处理，只是不再触发任何 Star 弹窗
+        refresh = _block(self.js, "async function refreshStatus() {", "function isEditingShopConfig()")
+        self.assertNotIn("Star", refresh)
+        self.assertNotIn("star", refresh)
+
 
 class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
     @classmethod
@@ -226,6 +260,12 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
             'id="desktopRetryBtn"',
             'id="desktopFacts"',
             'id="desktopExmState"',
+            'id="desktopExmOptions"',
+            'id="desktopExmOptionsTitle"',
+            'id="desktopExmFps"',
+            'id="desktopExmNdither"',
+            'id="desktopExmHideuid"',
+            'id="desktopExmOptionsHint"',
             'id="desktopStatus"',
             'role="status"',
             "最小化到任务栏（默认）",
@@ -234,6 +274,10 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
             "开机自启动",
             "安装版可用",
             "原神游戏路径",
+            "Ex_M 启动选项",
+            "fpsvalue",
+            "ndither",
+            "hideuid",
             "aria-busy=\"true\"",
         ):
             self.assertIn(needle, block, f"桌面设置面板缺少 {needle}")
@@ -266,8 +310,25 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         self.assertIn("desktopDraft", save)
         self.assertIn("desktopSaveMessage", save)
         # 保存失败保留草稿，不覆盖输入
-        self.assertIn("desktopDraft = {", save)
+        self.assertIn("const draftSnapshot = {", save)
+        self.assertIn("desktopDraft = draftSnapshot", save)
+        for needle in ("exm_fpsvalue", "exm_ndither", "exm_hideuid"):
+            self.assertIn(needle, save)
         self.assertIn("desktopDraft = null", save)
+        # Ex_M 选项只提交真实改动，且缺失的开关不强行补写
+        for needle in (
+            "desktopInfo.exm_config_available",
+            "desktopInfo.exm_options",
+            "payload.exm_options = exmUpdates",
+            "exmUpdates.fpsvalue = fpsNumber",
+            "exmUpdates.ndither = exmNditherValue",
+            "exmUpdates.hideuid = exmHideuidValue",
+            "DESKTOP_EXM_FPS_ERROR",
+            "DESKTOP_EXM_FPS_MIN",
+            "DESKTOP_EXM_FPS_MAX",
+            'api("/api/desktop/settings", {',
+        ):
+            self.assertIn(needle, save, f"Ex_M 选项保存契约缺少 {needle}")
         # 初始加载并同步回 config.desktop；不丢失/不把空路径误传
         self.assertIn("loadDesktopInfo();", _block(self.js, "async function loadConfig(", "function renderConfig()"))
         self.assertIn("function syncDesktopConfig(info)", self.js)
@@ -279,7 +340,7 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         self.assertIn('"desktopSaveBtn"', block)
         self.assertIn('"desktopRetryBtn"', block)
         self.assertIn('event.key === "Enter"', block)
-        self.assertIn('event.target?.id === "desktopGamePath"', block)
+        self.assertIn('["desktopGamePath", "desktopExmFps"].includes(event.target?.id)', block)
         self.assertIn("saveDesktopSettings()", block)
         self.assertIn("loadDesktopInfo()", block)
         self.assertIn("renderDesktopSettings();", block)
@@ -299,6 +360,77 @@ class LaunchGameAndDesktopSettingsTests(unittest.TestCase):
         self.assertIn("grid-template-columns: 1fr", _block(self.css, "@media (max-width: 480px)", "/* 顶部栏"))
         self.assertIn(".desktop-hint", self.css)
 
+    def test_exm_options_controls_and_hints(self):
+        block = _block(self.html, 'data-panel="desktop"', 'data-panel="device"')
+        for needle in (
+            'role="group" aria-labelledby="desktopExmOptionsTitle"',
+            'id="desktopExmFps"',
+            'type="number"',
+            'min="1"',
+            'max="1000"',
+            'step="1"',
+            'id="desktopExmNdither"',
+            'id="desktopExmHideuid"',
+            "去除虚化",
+            "隐藏 UID",
+            "写入 <code>Release/config</code>",
+            "1 = 完全去除虚化，0 = 保留默认虚化",
+            "隐藏 = 1，显示 = 0",
+        ):
+            self.assertIn(needle, block, f"Ex_M 启动选项控件缺少 {needle}")
+        render = _block(self.js, "function renderDesktopSettings() {", "async function loadDesktopInfo() {")
+        for needle in (
+            "info?.exm_config_available",
+            "exm_options",
+            "desktopExmFps",
+            "desktopExmNdither",
+            "desktopExmHideuid",
+            "desktopExmOptionsHint",
+            "下次启动原神时生效",
+            "未找到 Ex_M 配置文件（Release/config）",
+            "仅可在运行 MoMoLauncher 的电脑上修改 Ex_M 启动选项",
+        ):
+            self.assertIn(needle, render, f"Ex_M 选项渲染缺少 {needle}")
+        for needle in (
+            ".desktop-exm-options",
+            ".desktop-exm-options-head",
+            ".desktop-exm-grid",
+            ".desktop-exm-switches",
+            ".desktop-exm-toggle",
+            ".desktop-exm-options-note",
+            ".desktop-exm-options input:disabled",
+        ):
+            self.assertIn(needle, self.css, f"Ex_M 选项样式缺少 {needle}")
+        mobile = _block(self.css, "@media (max-width: 480px)", "/* 顶部栏")
+        self.assertIn(".desktop-exm-grid", mobile)
+        self.assertIn(".desktop-exm-grid {\n    grid-template-columns: 1fr;", mobile)
+
+
+class PreviewWheelScrollingTests(unittest.TestCase):
+    """首页预览内部滚动不能截断滚轮链：到边界后要继续滚动整页。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
+        cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
+
+    def test_preview_scroll_containers_allow_scroll_chaining(self):
+        for selector in (".note-preview-list {", ".daily-tasks-body {"):
+            with self.subTest(selector=selector):
+                block = self.css[self.css.index(selector):]
+                block = block[:block.index("}")]
+                self.assertIn("max-height:", block)
+                self.assertIn("overflow-y: auto", block)
+                self.assertIn("overscroll-behavior: auto", block)
+                self.assertNotIn("overscroll-behavior: contain", block)
+        # 12241 的 overscroll-behavior: contain 曾把滚轮链截断在预览容器内
+        self.assertNotIn("overscroll-behavior: contain", self.css)
+
+    def test_no_wheel_handlers_prevent_page_scroll(self):
+        for needle in ('addEventListener("wheel"', "addEventListener('wheel'", "onwheel", "mousewheel"):
+            self.assertNotIn(needle, self.js)
+        self.assertNotIn("wheel", self.js.lower())
+
 
 class ReleaseUpdateUiTests(unittest.TestCase):
     @classmethod
@@ -306,7 +438,7 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         cls.html = (WEBUI / "index.html").read_text(encoding="utf-8")
         cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
         cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
-        cls.update_js = _block(cls.js, "// 版本检查与 GitHub Release 下载提示", "// GitHub Star 引导弹窗")
+        cls.update_js = _block(cls.js, "// 版本检查与 GitHub Release 下载提示", "function refreshDashboard() {")
 
     def test_update_panel_markup_uses_release_terms(self):
         self.assertIn('data-panel="update"', self.html)
@@ -432,9 +564,7 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         self.assertIn('a[href^="http://"], a[href^="https://"]', links)
         self.assertIn("openExternal(link.href)", links)
         self.assertIn("bindExternalLinks();", self.js)
-        # Star 入口已由 <a> 换成 button，走 openExternal；repo-link 由委托处理
-        self.assertIn('class="primary star-modal-cta" type="button" data-star-action="go"', self.js)
-        self.assertIn("if (mode === \"go\") openExternal(GITHUB_REPO_URL);", self.js)
+        # 仓库链接由统一的 <a> 外链委托处理；Star 弹窗入口已整体移除
         self.assertIn('<a class="repo-link" href="https://github.com/MoMo-chan-987/MoMoL-r"', self.html)
 
     def test_banner_and_badge_use_release_version_and_dismiss_key(self):
@@ -450,7 +580,7 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         self.assertIn("发布于", banner)
         self.assertIn("momolauncher.dismissed_update_release_v1", self.js)
         self.assertIn("momolauncher.panels", self.js)
-        self.assertIn("momolauncher.starPrompt", self.js)
+        self.assertNotIn("momolauncher.starPrompt", self.js)
 
     def test_auto_check_is_non_blocking_and_respects_check_on_start(self):
         loader = _block(self.update_js, "async function loadUpdateStatus(", "function renderUpdatePanel()")
@@ -663,7 +793,6 @@ class TaskVerificationUiTests(unittest.TestCase):
         for needle in (
             "taskVerificationConflict",
             'document.querySelector(".modal-overlay")',
-            'document.getElementById("authOverlay")',
             "noteVerifying",
             "noteLoading",
             "loadScriptOnce(\"https://static.geetest.com/static/js/gt.0.4.9.js\")",

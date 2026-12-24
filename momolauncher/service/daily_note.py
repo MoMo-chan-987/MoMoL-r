@@ -22,9 +22,9 @@ def query_daily_notes(
 ) -> dict[str, Any]:
     """查询账号绑定的原神角色的实时便笺（MoMoLauncher 仅保留国服）。
 
-    返回结构见 docs/daily-note.md。``challenges`` 是 Web 控制台缓存的、已完成
+    返回结构见 docs/daily-note.md。``challenges`` 是桌面界面缓存的、已完成
     人机验证后拿到的 x-rpc-challenge（按账号名）；CLI 不传。查询期间可能刷新 cookie 或申请 device_fp，
-    会直接写回传入的 ``config``；调用方负责落盘（CLI 用 save_config，Web 端合并回配置）。
+    会直接写回传入的 ``config``；调用方负责落盘（CLI 用 save_config，桌面端合并回配置）。
     只读操作：不会执行签到、兑换或任何游戏内写请求。
     """
 
@@ -195,6 +195,6 @@ def format_daily_notes_text(result: Mapping[str, Any]) -> str:
     lines.append("")
     lines.append(
         "提示：只读查询，不会修改游戏数据。若遇到人机验证（1034），"
-        "可在 Web 便笺页点击「去验证」完成人工安全验证；命令行模式请先在米游社 App 打开一次「实时便笺」后重试。"
+        "可在桌面版的便笺页点击「去验证」完成人工安全验证；命令行模式请先在米游社 App 打开一次「实时便笺」后重试。"
     )
     return "\n".join(lines)

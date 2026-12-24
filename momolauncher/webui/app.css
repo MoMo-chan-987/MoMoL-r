@@ -1894,98 +1894,6 @@ textarea:focus {
   margin: 0;
 }
 
-/* Star 引导弹窗 */
-.star-modal-card {
-  width: min(440px, 100%);
-}
-
-.star-modal-hero {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.star-modal-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: #f8e3eb;
-  border: 1px solid #e89fba;
-  color: var(--accent-strong);
-}
-
-.star-modal-icon svg {
-  width: 24px;
-  height: 24px;
-  fill: var(--accent);
-  stroke: var(--accent-strong);
-  stroke-width: 1.8;
-  stroke-linejoin: round;
-}
-
-.star-modal-body {
-  font-size: 13px;
-  color: var(--muted);
-  line-height: 1.65;
-}
-
-.star-modal-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.star-modal-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.star-modal-dismiss {
-  padding: 0 6px;
-  min-height: 36px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.star-modal-dismiss:hover {
-  color: var(--text);
-  background: transparent;
-  border-color: transparent;
-  text-decoration: underline;
-}
-
-.star-modal-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  text-decoration: none;
-  font-size: 14px;
-  font-weight: 600;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
-}
-
-.star-modal-cta svg {
-  width: 17px;
-  height: 17px;
-  fill: currentColor;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linejoin: round;
-}
-
 /* 列表末尾的「添加账号」卡片 */
 .acc-add-card {
   display: flex;
@@ -3083,75 +2991,6 @@ textarea:focus {
   to {
     transform: rotate(360deg);
   }
-}
-
-/* 密码认证页 */
-.auth-overlay {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  background: var(--bg);
-}
-
-.auth-card {
-  width: min(400px, calc(100% - 32px));
-  padding: 32px 28px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  text-align: center;
-}
-
-.auth-card .brand-mark {
-  width: 72px;
-  height: 72px;
-  margin: 0 auto 20px;
-}
-
-.auth-card .brand-mark img {
-  width: 60px;
-  height: 60px;
-}
-
-.auth-card h2 {
-  margin: 0 0 6px;
-  font-size: 22px;
-}
-
-.auth-card .auth-subtitle {
-  color: var(--muted);
-  font-size: 14px;
-  margin: 0 0 24px;
-}
-
-.auth-card input {
-  width: 100%;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-size: 15px;
-  margin-bottom: 16px;
-  text-align: center;
-  letter-spacing: 2px;
-}
-
-.auth-card input:focus {
-  border-color: var(--primary);
-}
-
-.auth-card button {
-  width: 100%;
-  min-height: 44px;
-  font-size: 15px;
-}
-
-.auth-card .auth-error {
-  color: var(--danger);
-  font-size: 13px;
-  margin-top: 12px;
-  min-height: 20px;
 }
 
 /* 兑换计划：勾选后批量管理；卡片沿用原来的摘要 + 展开配置结构 */
@@ -4679,7 +4518,8 @@ textarea:focus {
   gap: 7px;
   max-height: 336px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  /* 滚轮到达预览列表边界后要能继续滚动整页（不能把滚动链截断在预览内） */
+  overscroll-behavior: auto;
   padding: 1px 3px 1px 1px;
   border-radius: 8px;
   scrollbar-width: thin;
@@ -5471,6 +5311,104 @@ textarea:focus {
   color: var(--warn);
 }
 
+/* Ex_M 启动选项：fpsvalue / ndither / hideuid */
+.desktop-exm-options {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fcfafe;
+}
+
+.desktop-exm-options-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.desktop-exm-options-head strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.desktop-exm-options-head > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.desktop-exm-options code,
+.desktop-exm-toggle code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #f2effa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #5d4b84;
+}
+
+.desktop-exm-grid {
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  align-items: start;
+  gap: 10px;
+  margin-top: 0 !important;
+}
+
+.desktop-exm-grid > label > span {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.desktop-exm-grid input[type="number"] {
+  width: 100%;
+}
+
+.desktop-exm-options input:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+  background: #f8f6fc;
+}
+
+.desktop-exm-switches {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.desktop-exm-toggle {
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 0;
+  padding: 7px 9px;
+  background: #fff;
+}
+
+.desktop-exm-toggle span {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.desktop-exm-toggle span small {
+  margin-top: 1px;
+  font-size: 11px;
+}
+
+.desktop-exm-options-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.desktop-exm-options-note.warn {
+  color: var(--warn);
+}
+
 .desktop-status {
   margin: 0;
   padding: 7px 10px;
@@ -5609,6 +5547,10 @@ textarea:focus {
     min-width: 0;
   }
 
+  .desktop-exm-grid {
+    grid-template-columns: 1fr;
+  }
+
   .update-release-actions {
     display: grid;
     grid-template-columns: 1fr;
@@ -5663,8 +5605,7 @@ textarea:focus {
 #updateBadgeBtn:focus-visible,
 #desktopSettings button:focus-visible,
 #updatePanel button:focus-visible,
-#updateBanner button:focus-visible,
-.star-modal-cta:focus-visible {
+#updateBanner button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -5947,7 +5888,8 @@ input:focus, select:focus, textarea:focus {
   overflow-y: auto;
   padding-right: 2px;
   scrollbar-width: thin;
-  overscroll-behavior: contain;
+  /* 滚轮到达今日任务列表边界后要能继续滚动整页（不能把滚动链截断在预览内） */
+  overscroll-behavior: auto;
 }
 
 .daily-tasks-body::-webkit-scrollbar {

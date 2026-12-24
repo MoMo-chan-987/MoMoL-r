@@ -3,7 +3,8 @@
 
 与 ``tests/test_note_verification.py``（实现者自测）互补，重点覆盖：
 
-* 真实 HTTP 路由层：未登录 401（start/complete 两者）、登录后 200、400 映射；
+* 真实 HTTP 路由层：本机回环直连（无 Web 密码/登录/Cookie）的 200 / 400 映射、
+  非回环客户端统一 403、``/api/auth/*`` 路由已移除（404）；
 * HTTP 响应/错误不泄露 Cookie、device_fp、challenge 本体、上游额外字段；
 * 待提交任务 600s / challenge 300s 的 TTL、过期过滤与清理、一次性消费；
 * 失败（缺字段 / 10306 / 网络）后 pending 已消费且不缓存 challenge；
@@ -25,7 +26,6 @@ import time
 import unittest
 import urllib.error
 import urllib.request
-import http.cookiejar
 from unittest.mock import patch
 
 from momolauncher.core.config import save_config
@@ -66,19 +66,17 @@ DEVICE = {
 }
 COOKIE_A = "ltoken_v2=QA_FICTIONAL_COOKIE_A; ltuid_v2=10001"
 COOKIE_B = "ltoken_v2=QA_FICTIONAL_COOKIE_B; ltuid_v2=10002"
-PASSWORD = "qa-fictional-password-123"
 
 
 def account(name="测试账号A", cookie=COOKIE_A):
     return {"name": name, "region": "cn", "cookie": cookie, "stoken": "QA_FICTIONAL_STOKEN", "stuid": "10001"}
 
 
-def base_config(accounts=None, host="127.0.0.1"):
+def base_config(accounts=None):
     return {
         "enable": True,
         "accounts": accounts if accounts is not None else [account()],
         "device": dict(DEVICE),
-        "web": {"host": host, "port": 5899, "password": PASSWORD},
         "update": {"check_on_start": False},
         "schedule": {"enable": False, "run_on_start": False},
         "shop_exchange": {"enable": False},
@@ -174,23 +172,21 @@ def note_ok(current=48):
 
 
 class _AppCase(unittest.TestCase):
-    """构造临时 WebApp；屏蔽日志文件（Windows 临时目录清理）。"""
-
-    host = "127.0.0.1"
+    """构造临时 WebApp（仅回环）；屏蔽日志文件（Windows 临时目录清理）。"""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = pathlib.Path(self._tmp.name)
-        path = self.root / "config.yaml"
-        save_config(path, base_config(host=self.host))
+        self.config_path = self.root / "config.yaml"
+        save_config(self.config_path, base_config())
         self._logger = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
         self._append = patch.object(web_mod, "append_log", lambda *a, **k: None)
         self._logger.start()
         self._append.start()
         self.addCleanup(self._append.stop)
         self.addCleanup(self._logger.stop)
-        self.app = WebApp(path, host=self.host, port=5899)
+        self.app = WebApp(self.config_path, host="127.0.0.1", port=5899)
 
     def start(self, payload=None, captcha=None):
         payload = payload if payload is not None else {
@@ -225,18 +221,27 @@ class _AppCase(unittest.TestCase):
 
 
 class HttpRouteTests(_AppCase):
-    """真实 ThreadingHTTPServer + Handler：鉴权、状态码、响应内容。"""
-
-    host = "0.0.0.0"
+    """真实 ThreadingHTTPServer + Handler：本机直连、状态码、响应内容、非回环拒绝。"""
 
     def setUp(self):
         super().setUp()
         self.server, _ = web_mod.create_server("127.0.0.1", 0)
         self.port = self.server.server_address[1]
+        previous = getattr(web_mod.Handler, "app", None)
         web_mod.Handler.app = self.app
+        self.addCleanup(self._restore_handler, previous)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self._close_server)
+
+    def _restore_handler(self, previous):
+        if previous is None:
+            try:
+                del web_mod.Handler.app
+            except AttributeError:
+                pass
+        else:
+            web_mod.Handler.app = previous
 
     def _close_server(self):
         self.server.shutdown()
@@ -246,50 +251,94 @@ class HttpRouteTests(_AppCase):
     def url(self, path):
         return "http://127.0.0.1:%d%s" % (self.port, path)
 
-    def post(self, path, body, opener=None):
-        data = json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(self.url(path), data=data, headers={"Content-Type": "application/json"}, method="POST")
+    def _request(self, path, body=None, *, method=None):
+        """发送本机请求，返回 (status, body, headers)；headers 用于检查是否误发 Cookie。"""
+        if method is None:
+            method = "GET" if body is None else "POST"
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        req = urllib.request.Request(self.url(path), data=data, headers=headers, method=method)
         try:
-            with (opener or urllib.request.build_opener()).open(req, timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
+            with urllib.request.build_opener().open(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8")), dict(resp.headers)
         except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            return exc.code, json.loads(exc.read().decode("utf-8")), dict(exc.headers)
 
-    def get(self, path, opener=None):
-        try:
-            with (opener or urllib.request.build_opener()).open(self.url(path), timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+    def post(self, path, body=None):
+        status, payload, _headers = self._request(path, body, method="POST")
+        return status, payload
 
-    def login_opener(self):
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        status, body = self.post("/api/auth/login", {"password": PASSWORD}, opener=opener)
-        self.assertEqual((status, body.get("ok")), (200, True))
-        return opener
+    def get(self, path):
+        status, payload, _headers = self._request(path, None, method="GET")
+        return status, payload
 
-    def test_unauthenticated_start_and_complete_are_401_without_side_effects(self):
+    def test_auth_routes_removed_and_note_routes_work_without_login(self):
+        """12242：无 Web 密码/登录/会话；旧 auth 路由 404，本机回环直接可读便笺。"""
+        for path, body in (
+            ("/api/auth/status", None),
+            ("/api/auth/login", {"password": "anything"}),
+            ("/api/auth/setup", {"password": "anything"}),
+        ):
+            with self.subTest(path=path):
+                status, payload, headers = self._request(path, body)
+                self.assertEqual(status, 404, path)
+                self.assertIs(payload["ok"], False, path)
+                self.assertNotIn("need_auth", payload)
+                self.assertNotIn("password_set", payload)
+                self.assertIsNone(headers.get("Set-Cookie"), path)
+        for name in ("need_auth", "password_is_set", "auth_setup", "auth_login", "auth_status", "_sessions"):
+            self.assertFalse(hasattr(self.app, name), name)
+        self.assertNotIn("web", self.app.config)
+        # 没有 Cookie / 会话也能直接查便笺
+        captured = {}
+
+        def fake_query(config, account_name=None, emit=None, challenges=None):
+            captured["account_name"] = account_name
+            return {"ok": True, "queried_at": 1700000000, "accounts": []}
+
+        with patch.object(web_mod, "query_daily_notes", side_effect=fake_query):
+            status, payload, headers = self._request("/api/daily-note")
+        self.assertEqual(status, 200)
+        self.assertIs(payload["ok"], True)
+        self.assertIsNone(headers.get("Set-Cookie"))
+        self.assertIsNone(captured["account_name"])
+
+    def test_non_local_requests_are_403_without_side_effects(self):
+        """非回环客户端在路由入口统一 403，不触达上游、不产生待验证任务。"""
         fake = FakeApi()
-        with patch.object(web_mod, "ApiClient", return_value=fake):
-            s1, b1 = self.post("/api/daily-note/verification/start", {"account": "测试账号A"})
-            s2, b2 = self.post("/api/daily-note/verification/complete", {"id": "x", "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
-            s3, b3 = self.get("/api/daily-note")
-        self.assertEqual((s1, b1), (401, {"ok": False, "error": "未登录"}))
-        self.assertEqual((s2, b2), (401, {"ok": False, "error": "未登录"}))
-        self.assertEqual((s3, b3), (401, {"ok": False, "error": "未登录"}))
-        self.assertEqual(fake.calls, [], "未登录请求不得触达上游 create/verify")
+        with patch.object(web_mod.Handler, "_client_is_local", return_value=False), patch.object(
+            web_mod, "ApiClient", return_value=fake
+        ), patch.object(web_mod, "query_daily_notes") as query_notes:
+            s1, b1 = self.get("/api/daily-note")
+            # 带 JSON 请求体的非回环 POST 也必须稳定读到 403（服务端拒绝前排空请求体）
+            s2, b2 = self.post(
+                "/api/daily-note/verification/start",
+                {"account": "测试账号A", "uid": "100000001", "server": "cn_gf01", "trace_id": "trace-nonlocal:1"},
+            )
+            s3, b3 = self.post(
+                "/api/daily-note/verification/complete",
+                {"id": "x", "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"},
+            )
+            s4, b4 = self.post("/api/auth/login", {"password": "anything"})
+        for label, status, payload in (
+            ("GET /api/daily-note", s1, b1),
+            ("POST start", s2, b2),
+            ("POST complete", s3, b3),
+            ("POST /api/auth/login", s4, b4),
+        ):
+            with self.subTest(route=label):
+                self.assertEqual((status, payload), (403, {"ok": False, "error": "仅允许本机访问"}))
+        query_notes.assert_not_called()
+        self.assertEqual(fake.calls, [], "非回环请求不得触达上游 create/verify")
         self.assertEqual(self.app._note_verifications, {})
-        self.app.config["web"]["host"] = "127.0.0.1"  # 避免误影响后续断言
+        self.assertEqual(self.app._note_challenges, {})
 
-    def test_authenticated_start_complete_get_roundtrip_and_no_secret_leak(self):
-        opener = self.login_opener()
+    def test_start_complete_get_roundtrip_and_no_secret_leak(self):
         fake = FakeApi()
         with patch.object(web_mod, "ApiClient", return_value=fake):
             s, started = self.post(
                 "/api/daily-note/verification/start",
                 {"account": "测试账号A", "uid": "100000001", "server": "cn_gf01", "trace_id": "trace-http:1"},
-                opener=opener,
             )
             self.assertEqual(s, 200, started)
             self.assertTrue(started["ok"] and started["id"] and started["captcha"])
@@ -316,7 +365,6 @@ class HttpRouteTests(_AppCase):
                     "geetest_seccode": "se-1",
                     "extra": "ignored",
                 },
-                opener=opener,
             )
             self.assertEqual(s, 200, done)
             self.assertEqual(done, {"ok": True, "verified": True, "account": "测试账号A", "expires_at": done["expires_at"]})
@@ -342,104 +390,98 @@ class HttpRouteTests(_AppCase):
             return {"ok": True, "queried_at": 1700000000, "accounts": [{"name": "测试账号A", "region": "cn", "region_label": "国服", "roles": [], "errors": []}]}
 
         with patch.object(web_mod, "query_daily_notes", side_effect=fake_query):
-            s, note = self.get("/api/daily-note", opener=opener)
+            s, note = self.get("/api/daily-note")
         self.assertEqual(s, 200)
         self.assertEqual(captured["challenges"], {"测试账号A": "QA_VERIFIED_CHALLENGE_SECRET"})
         self.assertNotIn("QA_VERIFIED_CHALLENGE_SECRET", json.dumps(note, ensure_ascii=False))
         self.assertNotIn("QA_FICTIONAL_COOKIE", json.dumps(note, ensure_ascii=False))
 
     def test_http_bad_id_missing_fields_and_unknown_account_map_to_400(self):
-        opener = self.login_opener()
         fake = FakeApi()
         with patch.object(web_mod, "ApiClient", return_value=fake):
-            s, b = self.post("/api/daily-note/verification/complete", {"id": "does-not-exist", "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": "does-not-exist", "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
             self.assertEqual(s, 400)
             self.assertFalse(b["ok"])
             self.assertIn("过期或已使用", b["error"])
-            s, b = self.post("/api/daily-note/verification/complete", {"geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
             self.assertEqual(s, 400)
             self.assertIn("缺少人机验证任务 ID", b["error"])
-            s, b = self.post("/api/daily-note/verification/start", {"account": "不存在的账号"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/start", {"account": "不存在的账号"})
             self.assertEqual(s, 400)
             self.assertIn("未找到账号", b["error"])
-            s, b = self.post("/api/daily-note/verification/start", {}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/start", {})
             self.assertEqual(s, 400)
             self.assertIn("缺少账号信息", b["error"])
-            s, b = self.post("/api/daily-note/verification/complete", {"id": "x", "geetest_challenge": 1, "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": "x", "geetest_challenge": 1, "geetest_validate": "b", "geetest_seccode": "c"})
             self.assertEqual(s, 400)
         self.assertEqual(fake.calls, [], "非法参数不应触达上游")
 
     def test_http_start_validation_cookie_and_fp(self):
-        opener = self.login_opener()
         fake = FakeApi()
         with patch.object(web_mod, "ApiClient", return_value=fake):
             # 未登录（空 cookie）
             with self.app.lock:
                 self.app.config["accounts"] = [account("未登录账号", cookie=""), account()]
-            s, b = self.post("/api/daily-note/verification/start", {"account": "未登录账号"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/start", {"account": "未登录账号"})
             self.assertEqual((s, "账号未登录" in b["error"]), (400, True), b)
             # 缺 device_fp
             with self.app.lock:
                 self.app.config["accounts"] = [account()]
                 self.app.config["device"]["fp"] = ""
-            s, b = self.post("/api/daily-note/verification/start", {"account": "测试账号A"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/start", {"account": "测试账号A"})
             self.assertEqual((s, "device_fp" in b["error"]), (400, True), b)
         self.assertEqual(fake.calls, [], "校验失败不得调用 createVerification")
 
     def test_http_get_not_allowed_on_post_endpoints(self):
-        opener = self.login_opener()
-        s1, b1 = self.get("/api/daily-note/verification/start", opener=opener)
-        s2, b2 = self.get("/api/daily-note/verification/complete", opener=opener)
+        s1, b1 = self.get("/api/daily-note/verification/start")
+        s2, b2 = self.get("/api/daily-note/verification/complete")
         self.assertEqual((s1, s2), (404, 404), (b1, b2))
         self.assertEqual(self.app._note_verifications, {})
 
     def test_http_failed_verify_is_400_pending_consumed_and_no_challenge_cached(self):
-        opener = self.login_opener()
         create_fake = FakeApi()
         with patch.object(web_mod, "ApiClient", return_value=create_fake):
-            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A", "trace_id": "t:1"}, opener=opener)
+            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A", "trace_id": "t:1"})
         self.assertEqual(s, 200)
         vid = started["id"]
 
         # 业务失败（10306）
         verify_fake = FakeApi(verify_response={"retcode": 10306, "message": "invalid ticket", "data": {}})
         with patch.object(web_mod, "ApiClient", return_value=verify_fake):
-            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
             self.assertEqual(s, 400)
             self.assertIn("10306", b["error"])
             self.assertIn("重新", b["error"])
             self.assertNotIn(vid, self.app._note_verifications)
             self.assertEqual(self.app._note_challenges, {})
             # 同一个 id 不可重用
-            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
             self.assertEqual((s, "过期或已使用" in b["error"]), (400, True), b)
 
     def test_http_missing_geetest_fields_after_start_consumes_pending_without_network(self):
-        opener = self.login_opener()
         with patch.object(web_mod, "ApiClient", return_value=FakeApi()):
-            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A"}, opener=opener)
+            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A"})
         self.assertEqual(s, 200)
         vid = started["id"]
         fake = FakeApi()
         with patch.object(web_mod, "ApiClient", return_value=fake):
-            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "only-one"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "only-one"})
         self.assertEqual(s, 400)
         self.assertIn("不完整", b["error"])
         self.assertEqual(fake.calls, [], "字段缺失时不应调用 verifyVerification")
         self.assertNotIn(vid, self.app._note_verifications)
         self.assertEqual(self.app._note_challenges, {})
         with patch.object(web_mod, "ApiClient", return_value=FakeApi()):
-            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": vid, "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
         self.assertEqual((s, "过期或已使用" in b["error"]), (400, True), b)
 
     def test_http_verify_network_error_is_400_without_cache_or_crash(self):
-        opener = self.login_opener()
         with patch.object(web_mod, "ApiClient", return_value=FakeApi()):
-            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A"}, opener=opener)
+            s, started = self.post("/api/daily-note/verification/start", {"account": "测试账号A"})
         self.assertEqual(s, 200)
         verify_fake = FakeApi(verify_response=RuntimeError("connection reset QA"))
         with patch.object(web_mod, "ApiClient", return_value=verify_fake):
-            s, b = self.post("/api/daily-note/verification/complete", {"id": started["id"], "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"}, opener=opener)
+            s, b = self.post("/api/daily-note/verification/complete", {"id": started["id"], "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"})
         self.assertEqual(s, 400)
         self.assertIn("人机验证失败", b["error"])
         self.assertNotIn("Traceback", b["error"])

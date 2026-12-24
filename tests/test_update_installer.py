@@ -23,15 +23,15 @@ from momolauncher.service.update_installer import (
 )
 
 HASH_A = "a" * 64
-GOOD_DL = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/MoMoLauncher-Setup-12242.exe"
-GOOD_SUM = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/SHA256SUMS.txt"
+GOOD_DL = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12243/MoMoLauncher-Setup-12243.exe"
+GOOD_SUM = "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12243/SHA256SUMS.txt"
 
 
 def fake_check(**overrides):
     data = {
         "has_update": True,
-        "current": "12241",
-        "latest": "12242",
+        "current": "12242",
+        "latest": "12243",
         "download_url": GOOD_DL,
         "checksum_url": GOOD_SUM,
     }
@@ -64,9 +64,9 @@ class FakeResponse:
 
 class ShaAndUrlTests(unittest.TestCase):
     def test_parse_sha256sums_and_errors(self):
-        text = f"{HASH_A}  MoMoLauncher-Setup-12242.exe\n{'b' * 64} *SHA256SUMS.txt\n"
-        self.assertEqual(parse_sha256sums(text, "MoMoLauncher-Setup-12242.exe"), HASH_A)
-        for bad, filename in ((text, "MoMoLauncher-Setup-12243.exe"), ("", "x.exe"), ("garbage\n", "x.exe")):
+        text = f"{HASH_A}  MoMoLauncher-Setup-12243.exe\n{'b' * 64} *SHA256SUMS.txt\n"
+        self.assertEqual(parse_sha256sums(text, "MoMoLauncher-Setup-12243.exe"), HASH_A)
+        for bad, filename in ((text, "MoMoLauncher-Setup-12244.exe"), ("", "x.exe"), ("garbage\n", "x.exe")):
             with self.assertRaises(UpdateInstallError):
                 parse_sha256sums(bad, filename)
 
@@ -87,14 +87,14 @@ class ShaAndUrlTests(unittest.TestCase):
                 validate_github_release_url(url)
 
     def test_installer_filename(self):
-        self.assertEqual(installer_filename_from_url(GOOD_DL), "MoMoLauncher-Setup-12242.exe")
+        self.assertEqual(installer_filename_from_url(GOOD_DL), "MoMoLauncher-Setup-12243.exe")
         for url in (
             "https://github.com/x/y/releases/download/v1/SHA256SUMS.txt",
             "https://github.com/x/y/releases/download/v1/..%2Fevil.exe",
             GOOD_DL + "?x=1",  # 查询参数不影响文件名
         ):
             if url == GOOD_DL + "?x=1":
-                self.assertEqual(installer_filename_from_url(url), "MoMoLauncher-Setup-12242.exe")
+                self.assertEqual(installer_filename_from_url(url), "MoMoLauncher-Setup-12243.exe")
                 continue
             with self.subTest(url=url), self.assertRaises(UpdateInstallError):
                 installer_filename_from_url(url)
@@ -103,7 +103,7 @@ class ShaAndUrlTests(unittest.TestCase):
 class HelperScriptTests(unittest.TestCase):
     def test_script_runs_silent_install_to_same_dir_and_restarts(self):
         script = build_update_helper_script(
-            pathlib.Path(r"C:\Temp\MoMoLauncher-update-x\MoMoLauncher-Setup-12242.exe"),
+            pathlib.Path(r"C:\Temp\MoMoLauncher-update-x\MoMoLauncher-Setup-12243.exe"),
             pathlib.Path(r"D:\Softwares\MoMo's Launcher"),
             pathlib.Path(r"D:\Softwares\MoMo's Launcher\MoMoLauncher.exe"),
             pathlib.Path(r"C:\Temp\MoMoLauncher-update-x\install.log"),
@@ -154,8 +154,8 @@ class UpdateInstallerStartTests(unittest.TestCase):
             cases = [
                 (fake_check(checksum_url=""), "SHA256SUMS.txt"),
                 (fake_check(has_update=False), "没有可安装的新版本"),
-                (fake_check(current="12242"), "最新版本"),
-                (fake_check(download_url="https://evil.example/MoMoLauncher-Setup-12242.exe"), "信任域名"),
+                (fake_check(current="12243"), "最新版本"),
+                (fake_check(download_url="https://evil.example/MoMoLauncher-Setup-12243.exe"), "信任域名"),
                 (fake_check(download_url="https://github.com/x/y/Setup.exe"), "文件名"),
             ]
             for check, expected in cases:
@@ -189,7 +189,7 @@ class UpdateInstallerStartTests(unittest.TestCase):
             inst = Fake(exe_path=exe, app_dir=root, installed=True, log=lambda m: None, work_root=root / "update-work")
             started = inst.start(fake_check())
             self.assertEqual(started["status"], "downloading")
-            self.assertEqual(started["latest"], "12242")
+            self.assertEqual(started["latest"], "12243")
             final = wait_for_update_installer(inst)
             self.assertEqual(final["status"], "restarting")
             self.assertEqual(final["progress"], 100)
@@ -233,7 +233,7 @@ class UpdateInstallerStartTests(unittest.TestCase):
             self.assertEqual(final["status"], "error")
             self.assertIn("SHA-256", final["error"])
             state["fail"] = False
-            inst.start(fake_check(current="12241", latest="12242"))
+            inst.start(fake_check(current="12242", latest="12243"))
             final = wait_for_update_installer(inst)
             self.assertEqual(final["status"], "restarting")
             for workdir in workdirs:
@@ -254,7 +254,7 @@ class UpdateInstallerStartTests(unittest.TestCase):
             inst = UpdateInstaller(exe_path=exe, app_dir=root, installed=True, log=lambda m: None, popen=fake_popen)
             workdir = root / "work"
             workdir.mkdir()
-            installer = workdir / "MoMoLauncher-Setup-12242.exe"
+            installer = workdir / "MoMoLauncher-Setup-12243.exe"
             installer.write_bytes(b"MZ")
             inst._launch_helper(installer, workdir)
             self.assertIn("-File", captured["args"])
@@ -275,7 +275,7 @@ class DownloadAndVerifyTests(unittest.TestCase):
     def test_download_stream_progress_and_verify(self):
         payload = b"MZ" + b"x" * (1024 * 1024 + 100)
         digest = hashlib.sha256(payload).hexdigest()
-        sums = f"{digest}  MoMoLauncher-Setup-12242.exe\n".encode()
+        sums = f"{digest}  MoMoLauncher-Setup-12243.exe\n".encode()
 
         def stream(method, url, **kwargs):
             if url == GOOD_SUM:
@@ -286,14 +286,14 @@ class DownloadAndVerifyTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             inst = self._installer(root)
             with patch.object(ui.httpx, "stream", side_effect=stream):
-                target = inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+                target = inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12243.exe"), root)
             self.assertTrue(target.is_file())
             self.assertEqual(target.stat().st_size, len(payload))
             self.assertEqual(inst.status()["status"], "verifying")  # worker 会继续推进状态
 
     def test_hash_mismatch_is_rejected_and_file_not_installed(self):
         payload = b"MZ" + b"x" * (1024 * 1024 + 100)
-        wrong = f"{'0' * 64}  MoMoLauncher-Setup-12242.exe\n".encode()
+        wrong = f"{'0' * 64}  MoMoLauncher-Setup-12243.exe\n".encode()
 
         def stream(method, url, **kwargs):
             if url == GOOD_SUM:
@@ -305,14 +305,14 @@ class DownloadAndVerifyTests(unittest.TestCase):
             inst = self._installer(root)
             with patch.object(ui.httpx, "stream", side_effect=stream):
                 with self.assertRaises(UpdateInstallError) as ctx:
-                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12243.exe"), root)
             self.assertIn("SHA-256", str(ctx.exception))
             self.assertEqual(inst.status()["status"], "verifying")
 
     def test_untrusted_final_redirect_is_rejected(self):
         payload = b"MZ" + b"x" * (1024 * 1024 + 100)
         digest = hashlib.sha256(payload).hexdigest()
-        sums = f"{digest}  MoMoLauncher-Setup-12242.exe\n".encode()
+        sums = f"{digest}  MoMoLauncher-Setup-12243.exe\n".encode()
 
         def stream(method, url, **kwargs):
             if url == GOOD_SUM:
@@ -324,7 +324,7 @@ class DownloadAndVerifyTests(unittest.TestCase):
             inst = self._installer(root)
             with patch.object(ui.httpx, "stream", side_effect=stream):
                 with self.assertRaises(UpdateInstallError) as ctx:
-                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12242.exe"), root)
+                    inst._download_and_verify(fake_check(filename="MoMoLauncher-Setup-12243.exe"), root)
             self.assertIn("信任域名", str(ctx.exception))
 
 

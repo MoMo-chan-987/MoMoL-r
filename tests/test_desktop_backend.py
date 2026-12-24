@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""MoMoLauncher 桌面后端测试：桌面信息 / 设置 / 开机自启 / Ex_M / 启动原神 / 本机免认证。
+"""MoMoLauncher 桌面后端测试：桌面信息 / 设置 / 开机自启 / Ex_M / 启动原神 / 本机回环访问。
 
 全部离线：
 * Ex_M 永远指向临时假目录（``MOMOLAUNCHER_EXM_DIR``），不会读写真实 ``ex_m/Release``；
 * 注册表用假 ``winreg`` 模块；``subprocess.Popen`` 一律 mock，不会真的启动游戏；
-* HTTP 路由测试起在 127.0.0.1 的临时随机端口，用完即关。
+* HTTP 路由测试起在 127.0.0.1 的临时随机端口，用完即关；
+* 12242 起独立浏览器 Web 控制台/外网监听/密码认证已移除，仅保留回环本地 API，
+  非回环请求在路由入口统一 403，``/api/auth/*`` 不再存在。
 """
 
 from __future__ import annotations
 
-import http.cookiejar
+import contextlib
 import json
 import os
 import pathlib
@@ -23,12 +25,11 @@ import urllib.request
 from unittest.mock import MagicMock, patch
 
 from momolauncher.core import desktop as desktoplib
-from momolauncher.core.config import DEFAULT_CONFIG, load_config, save_config
+from momolauncher.core.config import DEFAULT_CONFIG, load_config, normalize_config, save_config
 from momolauncher.service import web as web_mod
 from momolauncher.service.web import WebApp
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PASSWORD = "qa-desktop-password-123"
 EXM_CONFIG_WITH_PATH = (
     "fpsvalue=120\n"
     "ndither=1\n"
@@ -42,7 +43,6 @@ def fresh_config() -> dict:
     return {
         "enable": True,
         "accounts": [],
-        "web": {"host": "127.0.0.1", "port": 0, "password": ""},
         "update": {"check_on_start": False, "check_interval_hours": 6},
         "schedule": {"enable": False, "run_on_start": False},
         "shop_exchange": {"enable": False},
@@ -104,24 +104,20 @@ class FakeWinreg:
 
 
 class _AppCase(unittest.TestCase):
-    host = "127.0.0.1"
-    password = ""
-
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = pathlib.Path(self._tmp.name)
         self.config_path = self.root / "config.yaml"
-        cfg = fresh_config()
-        cfg["web"] = {"host": self.host, "port": 0, "password": self.password}
-        save_config(self.config_path, cfg)
+        save_config(self.config_path, fresh_config())
         self._log_patch = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
         self._append_patch = patch.object(web_mod, "append_log", lambda *a, **k: None)
         self._log_patch.start()
         self._append_patch.start()
         self.addCleanup(self._append_patch.stop)
         self.addCleanup(self._log_patch.stop)
-        self.app = WebApp(self.config_path, host=self.host, port=0)
+        # 只允许回环监听：本地 API / 桌面 WebView2 均走 127.0.0.1。
+        self.app = WebApp(self.config_path, host="127.0.0.1", port=0)
 
     # ---- 临时 Ex_M / 假 exe -------------------------------------------
     def make_exm(self, config_text: str = EXM_CONFIG_WITH_PATH, name: str = "Release") -> pathlib.Path:
@@ -174,17 +170,22 @@ class _AppCase(unittest.TestCase):
     def url(self, path: str) -> str:
         return f"http://127.0.0.1:{self.port}{path}"
 
-    def request(self, path: str, body: dict | None = None, opener=None):
+    def _request(self, path: str, body: dict | None = None, *, method: str | None = None):
+        """发送本机请求，返回 (status, body, headers)；headers 用于检查是否误发 Cookie。"""
+        if method is None:
+            method = "GET" if body is None else "POST"
         data = None if body is None else json.dumps(body).encode("utf-8")
         headers = {"Content-Type": "application/json"} if body is not None else {}
-        req = urllib.request.Request(
-            self.url(path), data=data, headers=headers, method="GET" if body is None else "POST"
-        )
+        req = urllib.request.Request(self.url(path), data=data, headers=headers, method=method)
         try:
-            with (opener or urllib.request.build_opener()).open(req, timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
+            with urllib.request.build_opener().open(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8")), dict(resp.headers)
         except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            return exc.code, json.loads(exc.read().decode("utf-8")), dict(exc.headers)
+
+    def request(self, path: str, body: dict | None = None, *, method: str | None = None):
+        status, payload, _headers = self._request(path, body, method=method)
+        return status, payload
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +332,154 @@ class ExmGamepathReadWriteTests(unittest.TestCase):
             desktoplib.write_exm_gamepath(self.release, "E:\\Games\\YuanShen.exe")
 
 
+class ExmOptionsReadWriteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = pathlib.Path(self._tmp.name)
+        self.release = self.root / "Release"
+        self.release.mkdir()
+
+    def _write(self, text: str) -> pathlib.Path:
+        path = self.release / "config"
+        with path.open("w", encoding="utf-8", newline="") as file:
+            file.write(text)
+        return path
+
+    def _read(self) -> str:
+        with (self.release / "config").open("r", encoding="utf-8", newline="") as file:
+            return file.read()
+
+    def test_read_options_returns_typed_values_and_none_for_missing_or_invalid(self):
+        self._write(
+            "fpsvalue=144\n"
+            "ndither=1\n"
+            "hideuid=0\n"
+            "gamepath=E:\\Games\\YuanShen.exe\n"
+            "extra=keep=me\n"
+        )
+        self.assertEqual(
+            desktoplib.read_exm_options(self.release),
+            {"fpsvalue": 144, "ndither": 1, "hideuid": 0},
+        )
+        self._write("fpsvalue=144\n")
+        self.assertEqual(
+            desktoplib.read_exm_options(self.release),
+            {"fpsvalue": 144, "ndither": None, "hideuid": None},
+        )
+        for raw in ("fpsvalue=0\n", "fpsvalue=1001\n", "fpsvalue=abc\n", "fpsvalue=\n"):
+            self._write(raw)
+            self.assertEqual(desktoplib.read_exm_options(self.release)["fpsvalue"], None, raw)
+        for raw in ("ndither=2\n", "ndither=-1\n", "ndither=true\n", "ndither=\n", "hideuid=yes\n"):
+            self._write(raw)
+            opts = desktoplib.read_exm_options(self.release)
+            self.assertIsNone(opts["ndither"], raw)
+            self.assertIsNone(opts["hideuid"], raw)
+        # 不存在的 config 返回全 None
+        (self.release / "config").unlink()
+        self.assertEqual(
+            desktoplib.read_exm_options(self.release),
+            {"fpsvalue": None, "ndither": None, "hideuid": None},
+        )
+
+    def test_validate_exm_options_accepts_allowed_types_and_rejects_invalid(self):
+        self.assertEqual(
+            desktoplib.validate_exm_options(
+                {"fpsvalue": "144", "ndither": True, "hideuid": "0"}
+            ),
+            {"fpsvalue": 144, "ndither": 1, "hideuid": 0},
+        )
+        self.assertEqual(
+            desktoplib.validate_exm_options({"FPSVALUE": 60, "NDITHER": "1", "HIDEUID": 1}),
+            {"fpsvalue": 60, "ndither": 1, "hideuid": 1},
+        )
+        self.assertEqual(desktoplib.validate_exm_options({}), {})
+        bad_payloads = [
+            {"fpsvalue": 0},
+            {"fpsvalue": 1001},
+            {"fpsvalue": 120.5},
+            {"fpsvalue": "120.0"},
+            {"fpsvalue": True},
+            {"fpsvalue": "abc"},
+            {"fpsvalue": ""},
+            {"fpsvalue": None},
+            {"ndither": 2},
+            {"ndither": "on"},
+            {"ndither": None},
+            {"hideuid": -1},
+            {"hideuid": "true"},
+            {"unknown": 1},
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                desktoplib.validate_exm_options(payload)
+        for payload in (None, [], "fpsvalue=120"):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, "JSON 对象"):
+                desktoplib.validate_exm_options(payload)  # type: ignore[arg-type]
+        with self.assertRaisesRegex(ValueError, "不支持的 Ex_M 选项"):
+            desktoplib.validate_exm_options({"gamepath": "E:\\a.exe"})
+        with self.assertRaisesRegex(ValueError, "帧率上限"):
+            desktoplib.validate_exm_options({"fpsvalue": 0})
+        with self.assertRaisesRegex(ValueError, "ndither 只能是 0 或 1"):
+            desktoplib.validate_exm_options({"ndither": 2})
+
+    def test_write_options_changes_only_given_keys_preserves_comments_and_others(self):
+        original = (
+            "fpsvalue=120\n"
+            "ndither=1\n"
+            "# 中文注释保留\n"
+            "gamepath=E:\\Games\\YuanShen.exe\n"
+            "hideuid=0\n"
+            "extra=keep=me\n"
+        )
+        self._write(original)
+        desktoplib.write_exm_options(self.release, {"fpsvalue": 144, "hideuid": 1})
+        self.assertEqual(
+            self._read(),
+            "fpsvalue=144\n"
+            "ndither=1\n"
+            "# 中文注释保留\n"
+            "gamepath=E:\\Games\\YuanShen.exe\n"
+            "hideuid=1\n"
+            "extra=keep=me\n",
+        )
+        self.assertEqual(
+            desktoplib.read_exm_options(self.release),
+            {"fpsvalue": 144, "ndither": 1, "hideuid": 1},
+        )
+
+    def test_write_combined_config_crlf_and_multiple_missing_keys(self):
+        original = "fpsvalue=120\r\ngamepath=E:\\Old.exe\r\nextra=1"
+        self._write(original)
+        desktoplib.write_exm_config(
+            self.release,
+            {"fpsvalue": 165, "ndither": 0, "hideuid": 1, "gamepath": "E:\\New.exe"},
+        )
+        self.assertEqual(
+            self._read(),
+            "fpsvalue=165\r\n"
+            "gamepath=E:\\New.exe\r\n"
+            "extra=1\r\n"
+            "ndither=0\r\n"
+            "hideuid=1",
+        )
+        self.assertNotIn("\n", self._read().replace("\r\n", ""))
+        # 有末尾换行时新增项也保留末尾换行；重复键折叠到第一次出现的位置
+        self._write("fpsvalue=120\nfoo=1\nfpsvalue=60\nndither=1\n")
+        desktoplib.write_exm_config(self.release, {"fpsvalue": 90, "hideuid": 1})
+        self.assertEqual(
+            self._read(),
+            "fpsvalue=90\nfoo=1\nndither=1\nhideuid=1\n",
+        )
+
+    def test_write_options_requires_existing_config(self):
+        with self.assertRaises(FileNotFoundError):
+            desktoplib.write_exm_options(self.release, {"fpsvalue": 120})
+        self._write("fpsvalue=120\n")
+        with self.assertRaisesRegex(ValueError, "不支持的 Ex_M 配置项"):
+            desktoplib.write_exm_config(self.release, {"other": 1})
+
+
 class GameExeValidationTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -412,12 +561,12 @@ class DesktopInfoTests(_AppCase):
             {
                 "local", "desktop_mode", "version", "repo", "release_url", "close_behavior",
                 "close_behavior_options", "autostart", "autostart_supported", "game_path",
-                "exm_available", "exm_loader",
+                "exm_available", "exm_loader", "exm_config_available", "exm_options",
             },
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12241")
+        self.assertEqual(info["version"], "12242")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -434,6 +583,8 @@ class DesktopInfoTests(_AppCase):
         self.assertEqual(info["game_path"], "E:\\Games\\YuanShen.exe")
         self.assertIs(info["exm_available"], True)
         self.assertEqual(info["exm_loader"], "loader.release.exe")
+        self.assertIs(info["exm_config_available"], True)
+        self.assertEqual(info["exm_options"], {"fpsvalue": 120, "ndither": None, "hideuid": None})
         self.assertIs(self.app.desktop_info(local=False)["local"], False)
 
     def test_desktop_mode_follows_env(self):
@@ -459,7 +610,20 @@ class DesktopInfoTests(_AppCase):
         ):
             info = self.app.desktop_info()
         self.assertIs(info["exm_available"], False)
+        self.assertIs(info["exm_config_available"], False)
+        self.assertIsNone(info["exm_options"])
         self.assertEqual(info["game_path"], "")
+
+    def test_exm_config_missing_marks_options_unavailable(self):
+        release = self.make_exm("fpsvalue=120\n")
+        for candidate in list(release.iterdir()):
+            candidate.unlink()
+        (release / desktoplib.EXM_LOADER_NAME).write_bytes(b"MZ-FAKE-LOADER")
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            info = self.app.desktop_info()
+        self.assertIs(info["exm_available"], True)
+        self.assertIs(info["exm_config_available"], False)
+        self.assertIsNone(info["exm_options"])
 
 
 class DesktopSettingsTests(_AppCase):
@@ -594,6 +758,70 @@ class DesktopSettingsTests(_AppCase):
         self.assertEqual(self.persisted(), {"close_behavior": "exit", "autostart": True, "game_path": str(exe)})
         self.assertIn(f"gamepath={exe}\n", self.read_exm(release))
 
+    def test_exm_options_saved_to_config_and_returned_without_touching_config_yaml(self):
+        release = self.make_exm(EXM_CONFIG_WITH_PATH)
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            result = self.app.update_desktop_settings(
+                {"exm_options": {"fpsvalue": 144, "ndither": 0, "hideuid": 1}}, local=True
+            )
+        self.assertIs(result["ok"], True)
+        self.assertEqual(result["exm_options"], {"fpsvalue": 144, "ndither": 0, "hideuid": 1})
+        self.assertTrue(result["exm_config_available"])
+        self.assertEqual(
+            self.read_exm(release),
+            "fpsvalue=144\n"
+            "ndither=0\n"
+            "# 中文注释保留\n"
+            "gamepath=E:\\Old\\Genshin\\YuanShen.exe\n"
+            "extra=keep=me\n"
+            "hideuid=1\n",
+        )
+        self.assertNotIn("exm_options", self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.persisted(), {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""})
+
+    def test_exm_options_invalid_is_400_with_no_partial_write(self):
+        release = self.make_exm(EXM_CONFIG_WITH_PATH)
+        before = self.read_exm(release)
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            cases = [
+                {"fpsvalue": 144, "ndither": 2},
+                {"fpsvalue": 0},
+                {"fpsvalue": 1001},
+                {"fpsvalue": "abc"},
+                {"hideuid": "yes"},
+                {"fpsvalue": 144, "other": 1},
+                {},
+            ]
+            for options in cases[:-1]:
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    self.app.update_desktop_settings(
+                        {"close_behavior": "exit", "exm_options": options}, local=True
+                    )
+            with self.subTest(options=cases[-1]), self.assertRaisesRegex(ValueError, "JSON 对象"):
+                self.app.update_desktop_settings({"exm_options": None}, local=True)
+        self.assertEqual(self.read_exm(release), before)
+        self.assertEqual(self.persisted()["close_behavior"], "minimize_to_taskbar")
+
+    def test_exm_options_requires_config_and_validates_before_registry(self):
+        release = self.make_exm(config_text=None)
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            with self.assertRaisesRegex(ValueError, "Ex_M 配置文件"):
+                self.app.update_desktop_settings({"exm_options": {"fpsvalue": 144}}, local=True)
+        self.assertEqual(self.persisted()["close_behavior"], "minimize_to_taskbar")
+
+    def test_combined_game_path_and_exm_options_share_one_write(self):
+        release = self.make_exm("fpsvalue=120\ngamepath=E:\\Old.exe\n# 注释\n")
+        exe = self.make_exe()
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            result = self.app.update_desktop_settings(
+                {"game_path": str(exe), "exm_options": {"fpsvalue": 240, "hideuid": 1}}, local=True
+            )
+        self.assertEqual(result["exm_options"], {"fpsvalue": 240, "ndither": None, "hideuid": 1})
+        self.assertEqual(
+            self.read_exm(release),
+            f"fpsvalue=240\ngamepath={exe}\n# 注释\nhideuid=1\n",
+        )
+
     def test_non_local_is_forbidden_without_side_effects(self):
         release = self.make_exm(EXM_CONFIG_WITH_PATH)
         exe = self.make_exe()
@@ -602,6 +830,7 @@ class DesktopSettingsTests(_AppCase):
                 {"close_behavior": "exit"},
                 {"game_path": str(exe)},
                 {"autostart": True},
+                {"exm_options": {"fpsvalue": 144}},
             ):
                 with self.subTest(payload=payload), self.assertRaisesRegex(PermissionError, "仅允许本机操作"):
                     self.app.update_desktop_settings(payload, local=False)
@@ -695,7 +924,7 @@ class LaunchGameTests(_AppCase):
 
 
 # ---------------------------------------------------------------------------
-# HTTP 路由 + 鉴权
+# HTTP 路由 + 本机回环访问控制
 # ---------------------------------------------------------------------------
 class DesktopHttpTests(_AppCase):
     def setUp(self) -> None:
@@ -714,6 +943,8 @@ class DesktopHttpTests(_AppCase):
         self.assertEqual(body["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(body["game_path"], "E:\\Old\\Genshin\\YuanShen.exe")
         self.assertTrue(body["exm_available"])
+        self.assertTrue(body["exm_config_available"])
+        self.assertEqual(body["exm_options"], {"fpsvalue": 120, "ndither": 1, "hideuid": None})
         self.assertNotIn("ok", body)
 
     def test_post_settings_route_success_and_errors(self):
@@ -727,6 +958,15 @@ class DesktopHttpTests(_AppCase):
         self.assertEqual(body["error"], "开机自启仅在安装版中可用")
         status, body = self.request("/api/desktop/settings", {"game_path": str(self.exe)})
         self.assertEqual((status, body["ok"], body["game_path"]), (200, True, str(self.exe)))
+        status, body = self.request(
+            "/api/desktop/settings", {"exm_options": {"fpsvalue": 165, "ndither": 0, "hideuid": 1}}
+        )
+        self.assertEqual((status, body["ok"]), (200, True))
+        self.assertEqual(body["exm_options"], {"fpsvalue": 165, "ndither": 0, "hideuid": 1})
+        self.assertIn("fpsvalue=165\n", self.read_exm(self.release))
+        status, body = self.request("/api/desktop/settings", {"exm_options": {"fpsvalue": 0}})
+        self.assertEqual((status, body["ok"]), (400, False))
+        self.assertIn("帧率上限", body["error"])
 
     def test_post_launch_route_mocked(self):
         self.request("/api/desktop/settings", {"game_path": str(self.exe)})
@@ -736,156 +976,234 @@ class DesktopHttpTests(_AppCase):
         self.assertEqual((status, body), (200, {"ok": True, "started": True, "message": "正在启动原神…"}))
         popen.assert_called_once()
 
-    def test_non_local_requests_are_403(self):
+    def test_desktop_info_only_reachable_from_loopback(self):
+        status, info = self.request("/api/desktop/info")
+        self.assertEqual((status, info["local"]), (200, True))
         with patch.object(web_mod.Handler, "_client_is_local", return_value=False):
             status, info = self.request("/api/desktop/info")
-            self.assertEqual((status, info["local"]), (200, False))
-            popen = MagicMock()
-            with patch.object(web_mod.subprocess, "Popen", popen):
-                s1, b1 = self.request("/api/desktop/settings", {"close_behavior": "exit"})
-                s2, b2 = self.request("/api/desktop/launch-game", {})
-        self.assertEqual((s1, b1), (403, {"ok": False, "error": "仅允许本机操作"}))
-        self.assertEqual((s2, b2), (403, {"ok": False, "error": "仅允许本机操作"}))
+        self.assertEqual((status, info), (403, {"ok": False, "error": "仅允许本机访问"}))
+        # 非回环响应只有统一的错误体，不再泄露桌面信息 / Ex_M 选项
+        for key in ("local", "game_path", "exm_options", "exm_config_available", "exm_available"):
+            self.assertNotIn(key, info)
+
+    def test_non_local_requests_are_403(self):
+        """所有路由（含静态资源与旧 auth 路径）对非回环客户端统一 403，且无副作用。"""
+        routes = [
+            # GET：静态资源 + 本地 API + 已删除的 auth 路径
+            ("GET", "/", None),
+            ("GET", "/index.html", None),
+            ("GET", "/app.js", None),
+            ("GET", "/app.css", None),
+            ("GET", "/api/config", None),
+            ("GET", "/api/status", None),
+            ("GET", "/api/daily-note", None),
+            ("GET", "/api/account/points?uid=100000001", None),
+            ("GET", "/api/account/avatars?uids=100000001", None),
+            ("GET", "/api/shop/goods?game=genshin", None),
+            ("GET", "/api/shop/good-detail?goods_id=1", None),
+            ("GET", "/api/shop/account-meta?account_index=0&game_biz=hk4e_cn", None),
+            ("GET", "/api/shop/device-fp", None),
+            ("GET", "/api/device", None),
+            ("GET", "/api/desktop/info", None),
+            ("GET", "/api/desktop/game-status", None),
+            ("GET", "/api/update/status", None),
+            ("GET", "/api/update/install-status", None),
+            ("GET", "/api/auth/status", None),
+            # POST：配置 / 桌面写操作 / 任务 / 登录 / 兑换 / 旧 auth 路径
+            ("POST", "/api/config", {}),
+            ("POST", "/api/desktop/settings", {"close_behavior": "exit"}),
+            ("POST", "/api/desktop/settings", {"game_path": str(self.exe)}),
+            ("POST", "/api/desktop/settings", {"exm_options": {"fpsvalue": 144, "hideuid": 1}}),
+            ("POST", "/api/desktop/launch-game", {}),
+            ("POST", "/api/run", {}),
+            ("POST", "/api/update/check", {}),
+            ("POST", "/api/update/apply", {}),
+            ("POST", "/api/update/install", {}),
+            ("POST", "/api/daily-note/verification/start", {"account": "测试账号A"}),
+            ("POST", "/api/daily-note/verification/complete", {"id": "x"}),
+            ("POST", "/api/task-verification/complete", {"id": "x"}),
+            ("POST", "/api/task-verification/cancel", {"id": "x"}),
+            ("POST", "/api/device/import", {"text": ""}),
+            ("POST", "/api/device/fp", {}),
+            ("POST", "/api/device/reset", {"model": ""}),
+            ("POST", "/api/login/start", {}),
+            ("POST", "/api/login/captcha/send", {}),
+            ("POST", "/api/login/captcha/verify", {}),
+            ("POST", "/api/login/refresh", {}),
+            ("POST", "/api/login/cancel", {}),
+            ("POST", "/api/shop/exchange", {}),
+            ("POST", "/api/auth/login", {"password": "whatever"}),
+            ("POST", "/api/auth/setup", {"password": "whatever"}),
+        ]
+        with contextlib.ExitStack() as stack:
+            # 安全网：万一回环校验失效，也避免真的启动游戏 / 访问网络 / 写配置。
+            stack.enter_context(patch.object(web_mod.Handler, "_client_is_local", return_value=False))
+            popen = stack.enter_context(patch.object(web_mod.subprocess, "Popen"))
+            check_update = stack.enter_context(patch.object(self.app, "check_update"))
+            run_now = stack.enter_context(patch.object(self.app.scheduler, "run_now", return_value=False))
+            query_notes = stack.enter_context(patch.object(web_mod, "query_daily_notes"))
+            stack.enter_context(patch.object(web_mod, "ApiClient"))
+            stack.enter_context(patch.object(desktoplib, "detect_game_processes", return_value=[]))
+            stack.enter_context(patch.object(self.app, "update_apply", return_value={}))
+            stack.enter_context(patch.object(self.app, "start_update_install", return_value={"ok": True}))
+            stack.enter_context(patch.object(self.app, "start_login"))
+            stack.enter_context(patch.object(self.app, "send_login_captcha", return_value={}))
+            stack.enter_context(patch.object(self.app, "complete_login_captcha", return_value={}))
+            stack.enter_context(patch.object(self.app, "refresh_login_qr"))
+            stack.enter_context(patch.object(self.app, "cancel_login"))
+            for method, path, body in routes:
+                with self.subTest(method=method, path=path, body=body):
+                    status, payload = self.request(path, body, method=method)
+                    self.assertEqual((status, payload), (403, {"ok": False, "error": "仅允许本机访问"}))
+        popen.assert_not_called()
+        check_update.assert_not_called()
+        run_now.assert_not_called()
+        query_notes.assert_not_called()
+        self.assertEqual(self.persisted()["close_behavior"], "minimize_to_taskbar")
+        self.assertEqual(self.persisted()["game_path"], "")
+        self.assertEqual(self.read_exm(self.release), EXM_CONFIG_WITH_PATH)
+        self.assertEqual(self.app._note_verifications, {})
+        self.assertEqual(self.app._note_challenges, {})
+        self.assertIsNone(self.app.task_verification.pending_snapshot())
+        self.assertNotIn("web", load_config(self.config_path))
+
+    def test_non_local_post_with_json_body_is_403(self):
+        """非回环 POST 带 JSON 请求体也必须稳定读到 403（拒绝前有界排空请求体，避免 RST）。"""
+        payload = {
+            "close_behavior": "exit",
+            "game_path": str(self.exe),
+            "exm_options": {"fpsvalue": 144, "hideuid": 1},
+            "padding": "x" * 65536,
+        }
+        with patch.object(web_mod.Handler, "_client_is_local", return_value=False), patch.object(
+            web_mod.subprocess, "Popen"
+        ) as popen:
+            status, body = self.request("/api/desktop/settings", payload)
+        self.assertEqual((status, body), (403, {"ok": False, "error": "仅允许本机访问"}))
         popen.assert_not_called()
         self.assertEqual(self.persisted()["close_behavior"], "minimize_to_taskbar")
+        self.assertEqual(self.persisted()["game_path"], "")
+        self.assertEqual(self.read_exm(self.release), EXM_CONFIG_WITH_PATH)
 
     def test_desktop_routes_require_post(self):
         status, body = self.request("/api/desktop/settings")
         self.assertEqual(status, 404)
         self.assertFalse(body["ok"])
+        status, body = self.request("/api/desktop/info", {})
+        self.assertEqual((status, body), (404, {"ok": False, "error": "接口不存在"}))
 
 
-class LoopbackNoAuthTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = pathlib.Path(self._tmp.name)
-        self.config_path = self.root / "config.yaml"
-        self._log_patch = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
-        self._append_patch = patch.object(web_mod, "append_log", lambda *a, **k: None)
-        self._log_patch.start()
-        self._append_patch.start()
-        self.addCleanup(self._append_patch.stop)
-        self.addCleanup(self._log_patch.stop)
+class LocalOnlyAccessTests(_AppCase):
+    """12242：独立浏览器 Web 控制台已移除——只允许回环访问，不再有密码/登录/会话。"""
 
-    def _make_app(self, host: str, password: str = "") -> WebApp:
-        cfg = fresh_config()
-        cfg["web"] = {"host": host, "port": 0, "password": password}
-        save_config(self.config_path, cfg)
-        return WebApp(self.config_path, host=host, port=0)
+    AUTH_ATTRS = (
+        "need_auth",
+        "password_is_set",
+        "auth_setup",
+        "auth_login",
+        "auth_status",
+        "_sessions",
+        "_is_authenticated",
+        "_ensure_password_hashed",
+    )
+    REMOVED_MODULE_NAMES = (
+        "AUTH_COOKIE",
+        "hash_password",
+        "is_hashed_password",
+        "check_password",
+        "is_external_host",
+        "web_console_url",
+        "WebConsoleHTTPServer",
+    )
 
-    def _serve(self, app: WebApp):
-        server, _ = web_mod.create_server("127.0.0.1", 0)
-        port = server.server_address[1]
-        previous = getattr(web_mod.Handler, "app", None)
-        web_mod.Handler.app = app
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+    def test_password_auth_surface_is_fully_removed(self):
+        for name in self.AUTH_ATTRS:
+            self.assertFalse(hasattr(self.app, name), f"WebApp 实例不应再有 {name}")
+            self.assertFalse(hasattr(WebApp, name), f"WebApp 类不应再有 {name}")
+        for name in self.REMOVED_MODULE_NAMES:
+            self.assertFalse(hasattr(web_mod, name), f"web 模块不应再有 {name}")
+        self.assertTrue(hasattr(web_mod, "local_app_url"))
+        self.assertTrue(hasattr(web_mod, "LocalHTTPServer"))
 
-        def cleanup():
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=3)
-            if previous is None:
-                try:
-                    del web_mod.Handler.app
-                except AttributeError:
-                    pass
-            else:
-                web_mod.Handler.app = previous
-
-        self.addCleanup(cleanup)
-
-        def request(path: str, body: dict | None = None, opener=None):
-            data = None if body is None else json.dumps(body).encode("utf-8")
-            headers = {"Content-Type": "application/json"} if body is not None else {}
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method="GET" if body is None else "POST"
-            )
-            try:
-                with (opener or urllib.request.build_opener()).open(req, timeout=10) as resp:
-                    return resp.status, json.loads(resp.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                return exc.code, json.loads(exc.read().decode("utf-8"))
-
-        return request
-
-    def test_loopback_host_needs_no_password_or_session(self):
-        app = self._make_app("127.0.0.1")
-        self.assertFalse(app.need_auth)
-        self.assertFalse(app.auth_status()["need_auth"])
-        request = self._serve(app)
-        status, body = request("/api/auth/status")
-        self.assertEqual((status, body["need_auth"], body["password_set"]), (200, False, False))
-        status, config = request("/api/config")
-        self.assertEqual((status, config["desktop"]["close_behavior"]), (200, "minimize_to_taskbar"))
-        status, info = request("/api/desktop/info")
-        self.assertEqual((status, info["local"]), (200, True))
-        # 本机模式没有密码时不允许走「设置密码/登录」流程
-        status, body = request("/api/auth/login", {"password": "whatever-password"})
-        self.assertEqual(status, 400)
-
-    def test_localhost_and_ipv6_are_local_but_lan_ip_is_external(self):
-        self.assertFalse(self._make_app("localhost").need_auth)
-        self.assertFalse(self._make_app("::1").need_auth)
-        self.assertTrue(self._make_app("0.0.0.0").need_auth)
-        self.assertTrue(self._make_app("192.168.1.10").need_auth)
-
-    def test_external_host_keeps_auth_flow_and_protects_desktop_writes(self):
-        app = self._make_app("0.0.0.0")
-        self.assertTrue(app.need_auth)
-        request = self._serve(app)
-        # 未认证：除 auth/status 外全部 401
+    def test_loopback_requests_need_no_login_and_auth_routes_return_404(self):
+        self.start_server()
         for path, body in (
-            ("/api/config", None),
-            ("/api/desktop/info", None),
-            ("/api/desktop/settings", {"close_behavior": "exit"}),
-            ("/api/desktop/launch-game", {}),
-            ("/api/update/status", None),
+            ("/api/auth/setup", {"password": "qa-fictional-password-123"}),
+            ("/api/auth/login", {"password": "qa-fictional-password-123"}),
         ):
-            status, payload = request(path, body)
-            self.assertEqual(status, 401, f"{path} should require auth")
-            self.assertEqual(payload, {"ok": False, "error": "未登录"})
-        status, auth = request("/api/auth/status")
-        self.assertEqual((status, auth), (200, {"need_auth": True, "password_set": False}))
-        # 非回环客户端即使未登录，桌面写接口也直接 403（契约：非回环 POST 返回 403）
-        with patch.object(web_mod.Handler, "_client_is_local", return_value=False):
-            for path, body in (("/api/desktop/settings", {"close_behavior": "exit"}), ("/api/desktop/launch-game", {})):
-                status, payload = request(path, body)
-                self.assertEqual((status, payload), (403, {"ok": False, "error": "仅允许本机操作"}), path)
-        # 首次设置外网访问密码
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        status, setup = request("/api/auth/setup", {"password": "external-pass-123"}, opener=opener)
-        self.assertEqual((status, setup), (200, {"ok": True}))
-        # 登录后可以读取 config / update / desktop info
-        for path in ("/api/config", "/api/update/status"):
-            status, payload = request(path, None, opener=opener)
-            self.assertEqual(status, 200, path)
-        status, info = request("/api/desktop/info", None, opener=opener)
-        self.assertEqual((status, info["local"]), (200, True))  # 请求来自 127.0.0.1
-        # 但非回环客户端的桌面写操作仍 403
-        with patch.object(web_mod.Handler, "_client_is_local", return_value=False):
-            status, payload = request("/api/desktop/settings", {"close_behavior": "exit"}, opener=opener)
-        self.assertEqual((status, payload), (403, {"ok": False, "error": "仅允许本机操作"}))
-        self.assertEqual(load_config(self.config_path)["desktop"]["close_behavior"], "minimize_to_taskbar")
-        # 注销/未登录的会话不存在；换个没有 cookie 的 opener 仍 401
-        status, _payload = request("/api/config")
-        self.assertEqual(status, 401)
+            status, payload, headers = self._request(path, body)
+            self.assertEqual((status, payload), (404, {"ok": False, "error": "接口不存在"}), path)
+            self.assertIsNone(headers.get("Set-Cookie"), path)
+        status, payload, headers = self._request("/api/auth/status")
+        self.assertEqual((status, payload["ok"]), (404, False))
+        self.assertNotIn("need_auth", payload)
+        self.assertNotIn("password_set", payload)
+        self.assertIsNone(headers.get("Set-Cookie"))
+        # 本地回环直连即可读写；响应不再下发任何 Cookie，配置里也没有 web 段
+        status, config, headers = self._request("/api/config")
+        self.assertEqual((status, config["desktop"]["close_behavior"]), (200, "minimize_to_taskbar"))
+        self.assertIsNone(headers.get("Set-Cookie"))
+        self.assertNotIn("web", config)
+        status, info, headers = self._request("/api/desktop/info")
+        self.assertEqual((status, info["local"]), (200, True))
+        self.assertIsNone(headers.get("Set-Cookie"))
+        self.assertNotIn("web", load_config(self.config_path))
 
-    def test_external_host_with_existing_password_requires_login(self):
-        app = self._make_app("0.0.0.0", password=PASSWORD)
-        request = self._serve(app)
-        status, auth = request("/api/auth/status")
-        self.assertEqual((status, auth), (200, {"need_auth": True, "password_set": True}))
-        status, payload = request("/api/auth/login", {"password": "wrong-password"})
-        self.assertEqual((status, payload["ok"]), (400, False))
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        status, payload = request("/api/auth/login", {"password": PASSWORD}, opener=opener)
-        self.assertEqual((status, payload), (200, {"ok": True}))
-        status, payload = request("/api/desktop/info", None, opener=opener)
-        self.assertEqual((status, payload["local"]), (200, True))
+    def test_loopback_hosts_accepted_and_non_loopback_hosts_rejected_by_webapp(self):
+        for host in ("127.0.0.1", "127.0.0.2", "localhost", "::1"):
+            with self.subTest(host=host):
+                self.assertEqual(WebApp(self.config_path, host=host, port=0).host, host)
+        for host in ("0.0.0.0", "192.168.1.10", "10.0.0.5", "::", "example.com"):
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, "仅支持本机回环监听"):
+                WebApp(self.config_path, host=host, port=0)
+
+    def test_create_server_rejects_non_loopback_hosts(self):
+        for host in ("0.0.0.0", "192.168.1.10", "::", "example.com"):
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, "仅支持本机回环监听"):
+                web_mod.create_server(host, 0)
+
+    def test_create_server_loopback_returns_local_http_server(self):
+        server, port = web_mod.create_server("127.0.0.1", 0)
+        self.addCleanup(server.server_close)
+        self.assertIsInstance(server, web_mod.LocalHTTPServer)
+        self.assertEqual(server.server_address[0], "127.0.0.1")
+        # port=0 时必须返回系统实际分配的端口，而不是候选值 0
+        self.assertGreater(port, 0)
+        self.assertEqual(port, server.server_address[1])
+
+    def test_legacy_web_config_section_is_dropped(self):
+        self.config_path.write_text(
+            "web:\n"
+            "  host: 0.0.0.0\n"
+            "  port: 5890\n"
+            "  password: qa-fictional-password-123\n",
+            encoding="utf-8",
+        )
+        app = WebApp(self.config_path, host="127.0.0.1", port=0)
+        self.assertNotIn("web", app.config)
+        self.assertNotIn("web", load_config(self.config_path))
+        # 旧的 web.host 不再能打开外网监听
+        with self.assertRaisesRegex(ValueError, "仅支持本机回环监听"):
+            WebApp(self.config_path, host="0.0.0.0", port=0)
+
+    def test_local_app_url_targets_loopback_display_host(self):
+        self.assertEqual(web_mod.local_app_url("127.0.0.1", 5890), "http://127.0.0.1:5890")
+        self.assertEqual(web_mod.local_app_url("localhost", 5891), "http://localhost:5891")
+        self.assertEqual(web_mod.local_app_url("::1", 5890), "http://[::1]:5890")
+        self.assertEqual(web_mod.local_app_url("0.0.0.0", 5890), "http://127.0.0.1:5890")
+
+
+class WebConfigRemovedTests(unittest.TestCase):
+    """12242：DEFAULT_CONFIG 不再含 web，旧配置的 web 段会被 normalize 丢弃。"""
+
+    def test_default_config_has_no_web_section(self):
+        self.assertNotIn("web", DEFAULT_CONFIG)
+
+    def test_normalize_config_drops_legacy_web_section(self):
+        config = fresh_config()
+        config["web"] = {"host": "0.0.0.0", "port": 5890, "password": "old"}
+        normalize_config(config)
+        self.assertNotIn("web", config)
 
 
 if __name__ == "__main__":

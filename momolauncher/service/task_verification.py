@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""米游币 BBS 1034 人工 Geetest 验证 broker（Web 端专用）。
+"""米游币 BBS 1034 人工 Geetest 验证 broker（桌面端专用）。
 
 任务线程在 BBS 请求首次返回 1034 时，经 ``Verifier.manual_challenge`` 调到这里：
 

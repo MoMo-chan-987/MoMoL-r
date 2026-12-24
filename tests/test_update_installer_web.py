@@ -13,10 +13,10 @@ from tests.test_desktop_backend import _AppCase
 
 CHECK = {
     "has_update": True,
-    "current": "12241",
-    "latest": "12242",
-    "download_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/MoMoLauncher-Setup-12242.exe",
-    "checksum_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12242/SHA256SUMS.txt",
+    "current": "12242",
+    "latest": "12243",
+    "download_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12243/MoMoLauncher-Setup-12243.exe",
+    "checksum_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/download/v12243/SHA256SUMS.txt",
 }
 
 
@@ -83,11 +83,11 @@ class UpdateInstallHttpTests(_AppCase):
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
         self.assertEqual(body["status"], "downloading")
-        self.assertEqual(body["latest"], "12242")
-        self.assertEqual(fake.started_with["latest"], "12242")
+        self.assertEqual(body["latest"], "12243")
+        self.assertEqual(fake.started_with["latest"], "12243")
         self.assertEqual(fake.started_with["checksum_url"], CHECK["checksum_url"])
         status, body = self.request("/api/update/install-status")
-        self.assertEqual((status, body["status"], body["latest"]), (200, "downloading", "12242"))
+        self.assertEqual((status, body["status"], body["latest"]), (200, "downloading", "12243"))
 
     def test_busy_returns_409_and_errors_400(self):
         fake = FakeInstaller()
@@ -109,7 +109,7 @@ class UpdateInstallHttpTests(_AppCase):
         self.start_server()
         fake.state = {
             "status": "downloading",
-            "latest": "12242",
+            "latest": "12243",
             "progress": 42,
             "downloaded": 20_000_000,
             "total": 45_000_000,

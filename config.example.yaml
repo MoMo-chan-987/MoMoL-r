@@ -18,7 +18,7 @@ storage:
 # 设备档案：全部留空即可，首次运行时自动生成，之后由程序维护。
 #   id   本地生成的 device_id，长期保存
 #   fp   向官方接口申请到的 device_fp；申请不到时请求里不带 x-rpc-device_fp，不会用随机串顶替
-#   机型、系统版本等取自内置的自洽机型预设，也可以在 Web 控制台「设备信息」里导入真机信息
+#   机型、系统版本等取自内置的自洽机型预设，也可以在桌面界面「设备信息」里导入真机信息
 # 程序还会写入这些字段，一般不用手填：
 #   fp_source  server（服务器签发）/ imported（真机导入）/ legacy（旧版本留下、来源不明，会被换掉）
 #   fp_time    取得 fp 的时间戳（秒）
@@ -42,18 +42,16 @@ schedule:
   jitter_minutes: 45
   run_on_start: false
 
-web:
-  host: "127.0.0.1"   # 监听地址，默认仅本机访问；设为 "0.0.0.0" 允许外网访问
-  port: 5890          # 监听端口
-  password: ""        # 外网访问密码：仅监听外网（非 127.0.0.1/localhost/::1）时才需要
-                      # 本机/桌面版访问无需密码；监听外网时首次访问通过页面设置（至少 8 位），密码哈希自动保存到此字段
+# 独立浏览器 Web 控制台已整体移除；旧配置里的 web 段（host/port/password）会在加载时被丢弃。
 
-# 桌面版设置（MoMoLauncher 桌面壳 / Web 控制台「桌面设置」面板）。
-# 建议通过 Web 面板的「保存」或 POST /api/desktop/settings 修改，而不是手改：
+# 桌面版设置（MoMoLauncher 桌面壳「桌面设置」面板）。
+# 建议通过桌面界面的「保存」或 POST /api/desktop/settings 修改，而不是手改：
 #   close_behavior  关闭窗口时的行为：minimize_to_taskbar（默认）/ minimize_to_tray / exit
 #   autostart       开机自启，仅安装版（Windows 打包 exe）可用；开启后写入 HKCU Run 的 MoMoLauncher
 #   game_path       【数据删除】游戏路径（【数据删除】.exe）；保存时会同步写入 Ex_M 的 config 的 gamepath 行
 # 留空 game_path 时会读取 Ex_M config 里原有的 gamepath。
+# Ex_M 的 fpsvalue / ndither / hideuid 不在本文件里，而是在「桌面设置 → Ex_M 启动选项」
+# 直接写入 Ex_M 的 Release/config（保存后下次启动原神时生效）。
 desktop:
   close_behavior: minimize_to_taskbar
   autostart: false
@@ -102,6 +100,6 @@ shop_exchange:
   enable: true        # 定时兑换总开关，关闭后仍可手动执行
   retry_seconds: 20   # 0 表示只请求一次；连续确认不可恢复错误时提前停止
   retry_interval: 0.4 # 秒，实际间隔含少量随机浮动
-  # 在 Web 控制台批量管理；每条计划自动生成稳定 id，并按 account_stuid 绑定账号
+  # 在桌面界面批量管理；每条计划自动生成稳定 id，并按 account_stuid 绑定账号
   # 界面时间为北京时间，exchange_at 保存 Unix 秒时间戳；已错过的时间不会补跑
   plans: []

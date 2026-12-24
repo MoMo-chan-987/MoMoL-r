@@ -9,7 +9,7 @@
 * broker：pending 快照（无 token / cookie / device）、complete / cancel / 超时 / create 失败 / 校验失败 /
   过期 / supersede / cancel_all 都唤醒任务线程；
 * ``WebApp``：``/api/status`` 的 ``task_verification``、``/api/task-verification/complete|cancel``、
-  真实 ``run_all`` 消息流与 broker 联动、停止时唤醒、外部 host 认证；
+  真实 ``run_all`` 消息流与 broker 联动、停止时唤醒、仅回环可访问（非回环 403、无 auth 路由）；
 * 旧自动打码模块保持移除。
 """
 
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import http.cookiejar
 import importlib.util
 import json
 import pathlib
@@ -997,7 +996,7 @@ class BrokerTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # WebApp：/api/status + 两个 POST 路由 + run_all 联动
 # ---------------------------------------------------------------------------
-def _web_config(host="127.0.0.1", password="", accounts=None):
+def _web_config(accounts=None):
     return {
         "enable": True,
         "accounts": accounts if accounts is not None else [dict(ACCOUNT)],
@@ -1014,7 +1013,6 @@ def _web_config(host="127.0.0.1", password="", accounts=None):
             "post_limit": 2,
             "delay_seconds": [0, 0],
         },
-        "web": {"host": host, "port": 0, "password": password},
         "update": {"check_on_start": False, "check_interval_hours": 6},
         "schedule": {"enable": False, "run_on_start": False},
         "shop_exchange": {"enable": False},
@@ -1028,22 +1026,20 @@ def _web_config(host="127.0.0.1", password="", accounts=None):
 
 
 class _AppCase(unittest.TestCase):
-    host = "127.0.0.1"
-    password = ""
-
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = pathlib.Path(self._tmp.name)
         self.config_path = self.root / "config.yaml"
-        save_config(self.config_path, _web_config(host=self.host, password=self.password))
+        save_config(self.config_path, _web_config())
         self._p1 = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
         self._p2 = patch.object(web_mod, "append_log", lambda *a, **k: None)
         self._p1.start()
         self._p2.start()
         self.addCleanup(self._p2.stop)
         self.addCleanup(self._p1.stop)
-        self.app = WebApp(self.config_path, host=self.host, port=0)
+        # 只允许回环监听：桌面本地 API 一律绑定 127.0.0.1。
+        self.app = WebApp(self.config_path, host="127.0.0.1", port=0)
         self._server = None
 
     def start_server(self):
@@ -1067,7 +1063,8 @@ class _AppCase(unittest.TestCase):
         else:
             web_mod.Handler.app = self._previous
 
-    def request(self, path, body=None, opener=None):
+    def _request(self, path, body=None):
+        """发送本机请求，返回 (status, body, headers)；headers 用于检查是否误发 Cookie。"""
         data = None if body is None else json.dumps(body).encode("utf-8")
         headers = {"Content-Type": "application/json"} if body is not None else {}
         req = urllib.request.Request(
@@ -1077,10 +1074,14 @@ class _AppCase(unittest.TestCase):
             method="GET" if body is None else "POST",
         )
         try:
-            with (opener or urllib.request.build_opener()).open(req, timeout=10) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
+            with urllib.request.build_opener().open(req, timeout=10) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8")), dict(resp.headers)
         except urllib.error.HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            return exc.code, json.loads(exc.read().decode("utf-8")), dict(exc.headers)
+
+    def request(self, path, body=None):
+        status, payload, _headers = self._request(path, body)
+        return status, payload
 
     def wait_for_pending(self, timeout=4.0):
         deadline = time.time() + timeout
@@ -1327,30 +1328,61 @@ class TaskVerificationApiTests(_AppCase):
         self.assertIsNone(body["task_verification"])
 
 
-class TaskVerificationAuthTests(_AppCase):
-    host = "0.0.0.0"
-    password = "qa-external-password-123"
+class TaskVerificationLocalOnlyTests(_AppCase):
+    """12242：任务验证接口只允许本机回环；无 Web 密码/登录，非回环统一 403。"""
 
-    def test_external_host_requires_auth_for_task_routes(self):
+    def test_non_local_task_routes_are_403_without_pending(self):
+        self.start_server()
+        fake = FakeApi(get_responses=[_retcode(0, "OK", V3_CAPTCHA)], post_responses=[_ok()])
+        with patch.object(web_mod.Handler, "_client_is_local", return_value=False), patch.object(
+            web_mod, "ApiClient", return_value=fake
+        ):
+            # 带 JSON 请求体的非回环 POST 也必须稳定读到 403（服务端拒绝前排空请求体）
+            s1, b1 = self.request("/api/task-verification/cancel", {"id": "x"})
+            s2, b2 = self.request(
+                "/api/task-verification/complete",
+                {"id": "x", "geetest_challenge": "a", "geetest_validate": "b", "geetest_seccode": "c"},
+            )
+            s3, b3 = self.request("/api/status")
+        for label, status, payload in (
+            ("POST /api/task-verification/cancel", s1, b1),
+            ("POST /api/task-verification/complete", s2, b2),
+            ("GET /api/status", s3, b3),
+        ):
+            with self.subTest(route=label):
+                self.assertEqual((status, payload), (403, {"ok": False, "error": "仅允许本机访问"}))
+        self.assertEqual(fake.calls, [], "非回环请求不得触达上游 create/verify")
+        self.assertIsNone(self.app.task_verification.pending_snapshot())
+        self.assertEqual(self.app.task_verification._pending, {})
+
+    def test_auth_routes_removed_and_task_routes_work_without_login(self):
         self.start_server()
         for path, body in (
-            ("/api/task-verification/complete", {"id": "x"}),
-            ("/api/task-verification/cancel", {"id": "x"}),
+            ("/api/auth/status", None),
+            ("/api/auth/login", {"password": "anything"}),
+            ("/api/auth/setup", {"password": "anything"}),
         ):
-            status, payload = self.request(path, body)
-            self.assertEqual(status, 401, path)
-            self.assertEqual(payload, {"ok": False, "error": "未登录"})
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        status, payload = self.request("/api/auth/login", {"password": self.password}, opener=opener)
-        self.assertEqual((status, payload), (200, {"ok": True}))
-        status, payload = self.request("/api/task-verification/cancel", {"id": "nope"}, opener=opener)
+            with self.subTest(path=path):
+                status, payload, headers = self._request(path, body)
+                self.assertEqual(status, 404, path)
+                self.assertIs(payload["ok"], False, path)
+                self.assertNotIn("need_auth", payload)
+                self.assertNotIn("password_set", payload)
+                self.assertIsNone(headers.get("Set-Cookie"), path)
+        for name in ("need_auth", "password_is_set", "auth_setup", "auth_login", "auth_status", "_sessions"):
+            self.assertFalse(hasattr(self.app, name), name)
+        self.assertNotIn("web", self.app.config)
+        # 本机回环无需登录即可使用任务验证接口
+        status, payload, headers = self._request("/api/task-verification/cancel", {"id": "nope"})
         self.assertEqual((status, payload), (200, {"ok": True, "cancelled": False}))
-        status, payload = self.request("/api/task-verification/complete", {"id": "nope"}, opener=opener)
+        self.assertIsNone(headers.get("Set-Cookie"))
+        status, payload = self.request("/api/task-verification/complete", {"id": "nope"})
         self.assertEqual((status, payload["ok"]), (400, False))
-        status, payload = self.request("/api/status", None, opener=opener)
+        self.assertIn("过期或已使用", payload["error"])
+        status, payload, headers = self._request("/api/status")
         self.assertEqual(status, 200)
         self.assertIsNone(payload["task_verification"])
+        self.assertIsNone(headers.get("Set-Cookie"))
 
 
 # ---------------------------------------------------------------------------

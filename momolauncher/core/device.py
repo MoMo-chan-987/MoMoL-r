@@ -243,7 +243,7 @@ def mobile_ua(device: dict[str, Any]) -> str:
 
 
 def device_view(device: dict[str, Any]) -> dict[str, Any]:
-    """给 Web 控制台展示的档案摘要。"""
+    """给桌面界面展示的档案摘要。"""
     return {
         "id": _text(device.get("id")),
         "fp": effective_fp(device),

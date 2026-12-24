@@ -76,7 +76,7 @@ class BbsTasks:
         self.bbs_config = config.get("bbs", {})
         self.device = config["device"]
         self.emit = emit
-        # Web 端传入的人工验证回调：callable(scene, account, device, client) -> challenge
+        # 桌面端传入的人工验证回调：callable(scene, account, device, client) -> challenge
         # 未提供时（CLI / 旧调用方）遇到 1034 仍只记录失败并跳过，保持旧行为。
         self.manual_challenge = manual_challenge
         self.verifier = Verifier(
@@ -89,7 +89,7 @@ class BbsTasks:
         )
 
     def _manual_challenge(self, scene: str) -> str:
-        """把 Verifier 的 scene 回调转给 Web 端 broker（broker 需要账号、设备与当前客户端创建验证）。"""
+        """把 Verifier 的 scene 回调转给桌面端 broker（broker 需要账号、设备与当前客户端创建验证）。"""
         if self.manual_challenge is None:
             return ""
         return self.manual_challenge(scene, self.account, self.device, self.client)

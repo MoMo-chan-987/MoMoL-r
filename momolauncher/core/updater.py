@@ -5,7 +5,7 @@ MoMoLauncher 的更新源是公开仓库 ``MoMo-chan-987/MoMoL-r`` 的 GitHub Re
 
 * 只读取 ``releases/latest``（GitHub 已排除 draft / prerelease）；
 * 语义版本比较 ``vMAJOR.MINOR.PATCH``，``has_update = latest > current``；
-* 检查结果交给 Web 控制台 / CLI 展示，用户自行前往 Release 页面下载安装包；
+* 检查结果交给桌面界面 / CLI 展示，用户自行前往 Release 页面下载安装包；
 * 旧版的 git / GHCR / Docker 自更新、镜像加速与推送提醒已全部移除。
 
 本模块不落盘、不修改任何文件，也不执行任何安装动作。
@@ -93,11 +93,11 @@ def get_current_version() -> str:
 
 
 def local_version_info() -> dict[str, str]:
-    """``/api/update/status`` 的 local 字段：版本、运行模式（桌面壳 / 浏览器）与仓库。"""
+    """``/api/update/status`` 的 local 字段：版本、运行模式（桌面壳 / 本地）与仓库。"""
 
     return {
         "version": get_current_version(),
-        "mode": "desktop" if os.environ.get("MOMOLAUNCHER_DESKTOP") == "1" else "browser",
+        "mode": "desktop" if os.environ.get("MOMOLAUNCHER_DESKTOP") == "1" else "local",
         "repo": GITHUB_REPO,
     }
 

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """桌面版后端辅助：Ex_M 目录 / 配置读写、原神路径校验、开机自启注册表与本机判定。
 
-Web 控制台的桌面接口（``/api/desktop/*``）与 Lead 的桌面壳共用这里的逻辑：
+桌面本地接口（``/api/desktop/*``）与 Lead 的桌面壳共用这里的逻辑：
 
 * Ex_M 目录解析：``MOMOLAUNCHER_EXM_DIR`` → 打包态 exe 旁 ``ex_m/Release``（及 ``ex_m``）
   → 开发态项目根 ``ex_m/Release``（及 ``ex_m``），以 ``loader.release.exe`` 是否存在为准；
-* Ex_M ``config``：``key=value`` 文本，改 ``gamepath`` 时只动这一行、保留其它行与换行风格；
+* Ex_M ``config``：``key=value`` 文本，读写 ``gamepath`` 与 ``fpsvalue`` / ``ndither`` / ``hideuid``；
+  写入时只改指定行、保留其它行、注释与换行风格；
 * 开机自启：仅 Windows 打包版可用，写 HKCU ``...\\Run`` 下的 ``MoMoLauncher``，
   值为 ``"<sys.executable>" --autostart``；开发模式只读配置里的开关；
 * 本机判定：只信任回环客户端地址（127.0.0.1 / ::1 / ::ffff:127.0.0.1），用于限制桌面设置与启动游戏。
@@ -18,12 +19,19 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 from typing import Any, Mapping
 
 from .updater import GITHUB_REPO, RELEASE_URL, get_current_version
 
 EXM_LOADER_NAME = "loader.release.exe"
 EXM_CONFIG_NAME = "config"
+# 桌面设置中暴露的 Ex_M 启动选项（原样写入 Release/config）。
+EXM_OPTION_KEYS = ("fpsvalue", "ndither", "hideuid")
+EXM_FLAG_KEYS = ("ndither", "hideuid")
+EXM_FPS_MIN = 1
+EXM_FPS_MAX = 1000
+EXM_FPS_ERROR = f"帧率上限 fpsvalue 必须是 {EXM_FPS_MIN}–{EXM_FPS_MAX} 的整数"
 # 原神启动后可能出现的进程名（不同启动器/版本可能用其一）
 GAME_PROCESS_NAMES = ("yuanshen.exe", "genshinimpact.exe")
 # 原神启动器可执行文件名（仅用于错误提示，不强制限制用户必须叫这个名字）
@@ -148,6 +156,163 @@ def read_exm_gamepath(release_dir: str | pathlib.Path | None = None) -> str:
     return ""
 
 
+def _parse_exm_fps(value: Any) -> int:
+    if isinstance(value, bool):
+        raise ValueError(EXM_FPS_ERROR)
+    text = str(value if value is not None else "").strip()
+    if not re.fullmatch(r"[+-]?\d+", text):
+        raise ValueError(EXM_FPS_ERROR)
+    number = int(text)
+    if number < EXM_FPS_MIN or number > EXM_FPS_MAX:
+        raise ValueError(EXM_FPS_ERROR)
+    return number
+
+
+def _parse_exm_flag(key: str, value: Any) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    text = str(value if value is not None else "").strip()
+    if text in ("0", "1"):
+        return int(text)
+    raise ValueError(f"Ex_M 选项 {key} 只能是 0 或 1")
+
+
+def validate_exm_options(values: Mapping[str, Any]) -> dict[str, int]:
+    """校验桌面设置提交的 Ex_M 选项子集，返回规范化为 int 的字典。
+
+    只接受 ``fpsvalue`` / ``ndither`` / ``hideuid`` 三项；未提交的键保持不动。
+    ``fpsvalue`` 必须是 1–1000 的整数，两个开关只能是 0 或 1。
+    """
+
+    if not isinstance(values, Mapping):
+        raise ValueError("Ex_M 选项必须是 JSON 对象")
+    normalized: dict[str, int] = {}
+    for raw_key, raw_value in values.items():
+        key = str(raw_key).strip().lower()
+        if key not in EXM_OPTION_KEYS:
+            raise ValueError(f"不支持的 Ex_M 选项: {raw_key}")
+        if key == "fpsvalue":
+            normalized[key] = _parse_exm_fps(raw_value)
+        else:
+            normalized[key] = _parse_exm_flag(key, raw_value)
+    return normalized
+
+
+def read_exm_options(release_dir: str | pathlib.Path | None = None) -> dict[str, int | None]:
+    """读取 Ex_M 的三项启动选项；缺失、无法解析或文件不存在时对应值为 ``None``。"""
+
+    result: dict[str, int | None] = {key: None for key in EXM_OPTION_KEYS}
+    path = exm_config_path(release_dir)
+    if path is None:
+        return result
+    try:
+        if not path.is_file():
+            return result
+        raw = _read_exm_text(path)
+    except OSError:
+        return result
+    seen: set[str] = set()
+    for line in raw.splitlines():
+        key, sep, value = line.partition("=")
+        name = key.strip().lower()
+        if not sep or name not in result or name in seen:
+            continue
+        seen.add(name)
+        try:
+            if name == "fpsvalue":
+                result[name] = _parse_exm_fps(value)
+            else:
+                result[name] = _parse_exm_flag(name, value)
+        except ValueError:
+            result[name] = None
+    return result
+
+
+def _format_exm_value(key: str, value: Any) -> str:
+    if key == "gamepath":
+        return str(value if value is not None else "")
+    if key == "fpsvalue":
+        return str(_parse_exm_fps(value))
+    if key in EXM_FLAG_KEYS:
+        return str(_parse_exm_flag(key, value))
+    raise ValueError(f"不支持的 Ex_M 选项: {key}")
+
+
+def write_exm_config(
+    release_dir: str | pathlib.Path,
+    updates: Mapping[str, Any],
+) -> pathlib.Path:
+    """一次写入多个 Ex_M 配置键，保留其它行、注释、重复行折叠与换行风格。
+
+    ``updates`` 只允许 ``gamepath``、``fpsvalue``、``ndither``、``hideuid``。
+    已有键只替换首次出现的位置（同名的后续重复行删除）；缺失键追加到末尾。
+    """
+
+    release = pathlib.Path(release_dir)
+    path = release / EXM_CONFIG_NAME
+    if not path.is_file():
+        raise FileNotFoundError(f"Ex_M 配置文件不存在: {path}")
+    canonical: dict[str, str] = {}
+    for raw_key, raw_value in updates.items():
+        key = str(raw_key).strip().lower()
+        if key not in ("gamepath", *EXM_OPTION_KEYS):
+            raise ValueError(f"不支持的 Ex_M 配置项: {raw_key}")
+        canonical[key] = _format_exm_value(key, raw_value)
+    if not canonical:
+        return path
+
+    raw = _read_exm_text(path)
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    has_final_newline = raw.endswith(("\n", "\r"))
+    lines = raw.splitlines(keepends=True)
+    out: list[str] = []
+    replaced: set[str] = set()
+    for line in lines:
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
+        key, sep, _value = body.partition("=")
+        name = key.strip().lower()
+        if sep and name in canonical:
+            if name in replaced:
+                continue
+            out.append(f"{name}={canonical[name]}{ending}")
+            replaced.add(name)
+        else:
+            out.append(line)
+    missing = [key for key in canonical if key not in replaced]
+    if missing:
+        if out and not out[-1].endswith(("\n", "\r")):
+            out[-1] = out[-1] + newline
+        for index, key in enumerate(missing):
+            last = index == len(missing) - 1
+            ending = newline if (not last or has_final_newline or not raw) else ""
+            out.append(f"{key}={canonical[key]}{ending}")
+    # 先写同目录临时文件再原子替换：写一半失败/断电时不会留下被截断的 Ex_M config。
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
+            file.write("".join(out))
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp_name, path)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def write_exm_options(
+    release_dir: str | pathlib.Path,
+    values: Mapping[str, Any],
+) -> pathlib.Path:
+    """写入 ``fpsvalue`` / ``ndither`` / ``hideuid`` 中的任意子集，保留其它配置。"""
+
+    return write_exm_config(release_dir, validate_exm_options(values))
+
+
 def write_exm_gamepath(release_dir: str | pathlib.Path, game_path: str) -> pathlib.Path:
     """把 ``gamepath=`` 写入 Ex_M config，保留其它行、注释与换行风格。
 
@@ -156,35 +321,7 @@ def write_exm_gamepath(release_dir: str | pathlib.Path, game_path: str) -> pathl
     * 目录或 config 文件不存在：抛 ``FileNotFoundError``（调用方转成 400）。
     """
 
-    release = pathlib.Path(release_dir)
-    path = release / EXM_CONFIG_NAME
-    if not path.is_file():
-        raise FileNotFoundError(f"Ex_M 配置文件不存在: {path}")
-    raw = _read_exm_text(path)
-    newline = "\r\n" if "\r\n" in raw else "\n"
-    has_final_newline = raw.endswith(("\n", "\r"))
-    lines = raw.splitlines(keepends=True)
-    out: list[str] = []
-    replaced = False
-    for line in lines:
-        body = line.rstrip("\r\n")
-        ending = line[len(body):]
-        key, sep, _value = body.partition("=")
-        if sep and key.strip().lower() == "gamepath":
-            if replaced:
-                continue
-            out.append(f"gamepath={game_path}{ending}")
-            replaced = True
-        else:
-            out.append(line)
-    if not replaced:
-        if out and not out[-1].endswith(("\n", "\r")):
-            out[-1] = out[-1] + newline
-        trailer = newline if (has_final_newline or not raw) else ""
-        out.append(f"gamepath={game_path}{trailer}")
-    with path.open("w", encoding="utf-8", newline="") as file:
-        file.write("".join(out))
-    return path
+    return write_exm_config(release_dir, {"gamepath": game_path})
 
 
 def strip_game_path(value: Any) -> str:
@@ -367,6 +504,13 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
     """组装 ``GET /api/desktop/info`` 的响应（``ok`` 由路由按需附加）。"""
 
     release_dir = find_exm_release_dir()
+    config_exists = bool(release_dir is not None and (release_dir / EXM_CONFIG_NAME).is_file())
+    exm_options: dict[str, int | None] | None = None
+    if config_exists:
+        try:
+            exm_options = read_exm_options(release_dir)
+        except OSError:
+            config_exists = False
     desktop = config.get("desktop") if isinstance(config, Mapping) else None
     close_behavior = str(desktop.get("close_behavior") or "") if isinstance(desktop, Mapping) else ""
     if close_behavior not in CLOSE_BEHAVIOR_VALUES:
@@ -384,4 +528,6 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
         "game_path": effective_game_path(config),
         "exm_available": release_dir is not None,
         "exm_loader": EXM_LOADER_NAME,
+        "exm_config_available": config_exists,
+        "exm_options": exm_options,
     }

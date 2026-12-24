@@ -4,7 +4,7 @@
 
 ## 一句话结论
 
-账号数据**只保存在本机**。应用本身没有任何 `git`、`push`、上传文件或遥测代码；更新检查只向 GitHub 发只读 `GET` 请求（Release API / releases.atom），不会发送账号、Cookie、日志或本地文件。维护者在提交、推送、打包、上传 Release 时另有强制守卫，禁止运行数据进入 Git 或发布资产。
+账号数据**只保存在本机**。应用本身没有任何 `git`、`push`、上传文件或遥测代码；更新检查只向 GitHub 发只读 `GET` 请求（Release API / releases.atom），不会发送账号、Cookie、日志或本地文件。桌面窗口使用只监听 `127.0.0.1` 的本地回环界面服务，仅接受本机回环请求；从 12242 起不再有独立浏览器入口、外网/LAN 监听或 Web 密码。维护者在提交、推送、打包、上传 Release 时另有强制守卫，禁止运行数据进入 Git 或发布资产。
 
 ## 本机数据位置
 
@@ -12,9 +12,9 @@
 
 | 位置 | 内容 | 是否进 Git / 安装包 |
 | --- | --- | --- |
-| `config.yaml` | 账号列表（非敏感字段）、任务/设备/桌面设置等 | 否；仅 `config.example.yaml` 模板入库 |
+| `config.yaml` | 账号列表（非敏感字段）、任务/设备/桌面设置等；旧 `web` 段（监听地址/端口/密码）加载时自动丢弃 | 否；仅 `config.example.yaml` 模板入库 |
 | `data/credentials.yaml` | Cookie、`stoken`、设备凭据、云游戏令牌等 | 否 |
-| `data/webview/` | WebView2 浏览器数据（登录/缓存） | 否 |
+| `data/webview/` | WebView2 桌面内嵌界面数据（缓存/本地存储） | 否 |
 | `data/daily-status.json` | 首页「今日任务」当日状态（账号名/角色、奖励、进度；不含 Cookie/token） | 否 |
 | `logs/` | 运行日志（可能含账号名、UID、接口信息） | 否 |
 | `desktop-state.json` | 窗口位置/大小等 | 否 |
@@ -27,6 +27,7 @@
 ## 应用会联网做什么
 
 - 登录、签到、便笺、云游戏、兑换等：只调用对应的官方游戏/社区接口，用你本机保存的凭据完成你主动发起的操作。
+- 本机界面：桌面窗口通过 `127.0.0.1` 的随机端口加载 `momolauncher/webui/` 静态资源并调用本机 API；`Handler` 在任何路由前统一拒绝非回环请求（`403 {"ok": false, "error": "仅允许本机访问"}`），不监听 LAN/外网，也没有独立浏览器入口、密码登录或会话 Cookie。`momolauncher/webui/` 与 `service/web.py` 是桌面界面本体，仍随安装包发布。
 - 检查更新：只向 GitHub 公开仓库发送 **GET** 请求读取最新 Release；失败时回退读取公开 Atom feed。请求不携带 Cookie、账号、日志、设备信息或本机文件。
 - 安装版一键更新：只有你点击「一键更新」后，才会向 GitHub Release 下载安装包和 `SHA256SUMS.txt` 到系统临时目录并校验 SHA-256；随后启动安装器覆盖安装并重启。下载去程不携带任何账号/日志/本机数据，更新完成后临时目录由辅助脚本清理；不会上传任何文件。
 - **没有** 遥测、崩溃上报、分析统计、自动上传日志、Git 推送或把本地文件发到 GitHub 的功能。
@@ -63,11 +64,12 @@
 5. 提交并推送（pre-push 会检查新增提交）；创建/更新 Release 时**只上传** `release/MoMoLauncher-Setup-<版本>.exe` 与 `release/SHA256SUMS.txt`，并更新说明中的 SHA。
 6. 上传后抽查公开资产列表与安装包 SHA-256，确认无多余文件。
 
-## 当前审计记录（2026-12-24）
+## 当前审计记录（2026-12-24，12242）
 
 - `git ls-files` 无 `config.yaml`、`data/`、`logs/`、`credentials*`、桌面状态文件；仅 `config.example.yaml` 模板。
 - 提交历史无上述运行数据；`privacy_guard.py --history` 通过。
-- 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`…），`dist/MoMoLauncher` 无运行数据。
+- 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`、`v12242`…），`dist/MoMoLauncher` 无运行数据。
 - 已安装版的 `config.yaml` / `data/credentials.yaml` 位于你选择的安装目录（默认 `%LOCALAPPDATA%\Programs\MoMoLauncher`，也可安装到 `D:\Softwares\MoMoLauncher`），不在仓库目录中；核对只查看文件是否存在与大小/时间，不读取或输出内容。
+- 12242 起独立浏览器 Web UI 已移除：本地回环服务只服务桌面窗口，非回环请求 403；旧 `web` 配置段（含旧密码哈希）加载时丢弃；`momolauncher/webui/` 是桌面内嵌界面本体，不是可删除的独立站点。
 
 如发现任何疑似泄漏或对守卫有疑问，请先不要推送/上传，人工确认后再继续。

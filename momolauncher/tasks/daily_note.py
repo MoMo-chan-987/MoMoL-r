@@ -366,12 +366,12 @@ def make_api_error(stage: str, retcode: int, raw_message: str = "") -> DailyNote
             "米游社拒绝了本次实时便笺请求（5003，设备校验未通过）",
             stage=stage,
             retcode=retcode,
-            hint="请先在 Web 控制台「设备信息」中重新申请 device_fp，或稍后重试；短时间连续重试可能加重风控。",
+            hint="请先在桌面版「设备信息」中重新申请 device_fp，或稍后重试；短时间连续重试可能加重风控。",
         )
     if retcode in RISK_RETCODES:
         hint = "请先在米游社 App 打开一次「实时便笺」，再回来重试。"
         if retcode == 1034:
-            hint = "可在 Web 控制台的便笺页点击「去验证」完成人工安全验证；也可以先在米游社 App 打开一次「实时便笺」后重试。"
+            hint = "可在桌面版的便笺页点击「去验证」完成人工安全验证；也可以先在米游社 App 打开一次「实时便笺」后重试。"
         return DailyNoteError(
             f"米游社要求完成人机验证（{retcode}）",
             stage=stage,
@@ -604,7 +604,7 @@ class DailyNoteQuery:
             str(data.get("message") or ""),
         )
         # 1034 的 createVerification 需要被拒响应的 x-trace-id；把它带到错误结构里，
-        # Web 控制台据此申请人工人机验证。
+        # 桌面界面据此申请人工人机验证。
         if retcode in RISK_RETCODES:
             error.trace_id = trace_id
         raise error

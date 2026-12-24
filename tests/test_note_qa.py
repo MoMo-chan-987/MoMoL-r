@@ -794,17 +794,20 @@ class CliContractTests(unittest.TestCase):
 
 
 class WebRouteContractTests(unittest.TestCase):
-    """对路由做源码级回归检查；真实 HTTP 行为另由浏览器/curl 手工验证覆盖。"""
+    """对路由做源码级回归检查；真实 HTTP 行为另由本地回环测试覆盖。"""
 
-    def test_daily_note_route_is_behind_generic_auth_and_maps_value_error_to_400(self):
+    def test_daily_note_route_is_behind_loopback_guard_and_maps_value_error_to_400(self):
         source = WEB_PY.read_text(encoding="utf-8")
-        auth_check = source.index("if not self._is_authenticated() and path.startswith(\"/api/\"):")
+        guard = source.index("if not self._require_local():")
         route = source.index("if path == \"/api/daily-note\":")
-        self.assertLess(auth_check, route, "便笺路由必须位于通用 /api/ 鉴权之后")
+        self.assertLess(guard, route, "便笺路由必须位于统一回环校验之后")
         block = source[route:route + 500]
         self.assertIn("self.app.daily_notes", block)
         self.assertIn("HTTPStatus.BAD_REQUEST", block)
-        self.assertIn("HTTPStatus.UNAUTHORIZED", source[auth_check:auth_check + 160])
+        self.assertIn("仅允许本机访问", source)
+        # 独立浏览器 Web UI 的密码认证已整体移除
+        for removed in ("_is_authenticated", "/api/auth/login", "/api/auth/setup", "AUTH_COOKIE"):
+            self.assertNotIn(removed, source)
 
     def test_web_daily_notes_copies_config_and_merges_only_note_side_effects(self):
         source = WEB_PY.read_text(encoding="utf-8")

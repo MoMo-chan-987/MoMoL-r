@@ -1,36 +1,33 @@
 # -*- coding: utf-8 -*-
-"""独立 QA：首页便笺预览静态契约 + `serve --open-browser` 启动器补充测试。
+"""独立 QA：首页便笺预览静态契约 + 桌面本地回环服务补充测试。
 
-与 `tests/test_launcher.py`（实现者 14 例）互补，重点补：
+与 `tests/test_launcher.py`（独立 Web UI 已移除的回归）互补，重点补：
 
-* 启动器非阻塞性 / daemon / delay / emit=None / 浏览器失败不阻塞 `serve_forever`；
+* 本地回环 URL 格式化；
 * 端口漂移真实 bind：普通占用者、Windows SO_REUSEADDR 占用者都应触发切换；
   POSIX EADDRINUSE（无 winerror）也应重试后续端口（QA-PL-1/2 回归）；
-* `main()` 层 `--open`/`--open-browser` 参数转发、`-c` 位置、默认不打开；
-* `run.bat` 严格 CRLF/无 BOM/结尾/内容、未被 gitignore；
+* `create_server` 拒绝非回环 host，Handler 对非回环客户端统一返回 403；
 * 首页预览的 DOM 顺序、默认展开、旧 localStorage 行为、共享 loader / 无重复请求、
   预览动作与转义/倒计时/可访问性静态契约。
 
-所有数据均为虚构；不打开真实浏览器、不占用户 5890/5897。
+所有数据均为虚构；不打开真实浏览器、不占用户 5890/5897，不访问外部网络。
 """
 
 from __future__ import annotations
 
-import http.server
-import contextlib
 import errno
-import io
+import http.server
+import json
 import pathlib
 import re
 import socket
-import subprocess
 import sys
 import threading
-import time
 import unittest
+import urllib.error
+import urllib.request
 from unittest.mock import patch
 
-from momolauncher import cli
 from momolauncher.service import web
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -163,116 +160,17 @@ class PreviewStaticContractTests(unittest.TestCase):
         block = block[:block.index("}")]
         self.assertIn("max-height:", block)
         self.assertIn("overflow-y: auto", block)
-        self.assertIn("overscroll-behavior: contain", block)
+        # 内部滚动仍保留；但不能用 contain 截断滚轮链，否则鼠标停在预览上无法滚动整页。
+        self.assertIn("overscroll-behavior: auto", block)
+        self.assertNotIn("overscroll-behavior: contain", block)
 
 
-class LauncherUrlAndOpenTests(unittest.TestCase):
-    def test_web_console_url_edge_cases(self):
-        self.assertEqual(web.web_console_url(" 127.0.0.1 ", 5890), "http://127.0.0.1:5890")
-        self.assertEqual(web.web_console_url(None, 5890), "http://127.0.0.1:5890")
-        self.assertEqual(web.web_console_url(" 0.0.0.0 ", 5890), "http://127.0.0.1:5890")
-        self.assertEqual(web.web_console_url("::1", 5890), "http://[::1]:5890")
-        self.assertEqual(web.web_console_url("[::]", 5890), "http://127.0.0.1:5890")
-        self.assertEqual(web.web_console_url("172.16.0.9", 65535), "http://172.16.0.9:65535")
-
-    def test_open_browser_runs_in_daemon_thread_and_does_not_block(self):
-        started = threading.Event()
-        release = threading.Event()
-
-        def slow_open(url, **kwargs):
-            started.set()
-            release.wait(3)
-            return True
-
-        with patch.object(web.webbrowser, "open", side_effect=slow_open) as opener:
-            t0 = time.monotonic()
-            thread = web.open_browser_when_ready("http://127.0.0.1:5890", emit=lambda _m: None, delay=0)
-            elapsed = time.monotonic() - t0
-            try:
-                self.assertLess(elapsed, 0.3, "open_browser_when_ready 不应阻塞调用方")
-                self.assertTrue(thread.daemon)
-                self.assertTrue(started.wait(2), "后台线程应调用 webbrowser.open")
-                self.assertTrue(thread.is_alive(), "慢速浏览器打开期间调用方应已返回")
-            finally:
-                release.set()
-                thread.join(timeout=3)
-        self.assertFalse(thread.is_alive())
-        opener.assert_called_once_with("http://127.0.0.1:5890", new=2, autoraise=True)
-
-    def test_open_browser_waits_for_delay_then_opens(self):
-        called = threading.Event()
-        with patch.object(web.webbrowser, "open", side_effect=lambda *a, **k: (called.set(), True)[1]):
-            thread = web.open_browser_when_ready("http://127.0.0.1:5890", emit=lambda _m: None, delay=0.25)
-            try:
-                self.assertFalse(called.wait(0.08), "delay 内不应提前打开浏览器")
-                self.assertTrue(called.wait(2), "delay 后应调用 webbrowser.open")
-            finally:
-                thread.join(timeout=3)
-        self.assertFalse(thread.is_alive())
-
-    def test_open_browser_emit_none_does_not_raise_on_failure_or_false(self):
-        for outcome in (False, RuntimeError("无浏览器")):
-            with self.subTest(outcome=outcome):
-                kwargs = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
-                with patch.object(web.webbrowser, "open", **kwargs):
-                    thread = web.open_browser_when_ready("http://127.0.0.1:5890", emit=None, delay=0)
-                    thread.join(timeout=3)
-                self.assertFalse(thread.is_alive())
-
-    def test_serve_keeps_serving_even_if_browser_open_raises(self):
-        """真实 open_browser_when_ready 线程 + 假 server：浏览器抛错后 serve_forever 仍被调用且日志有兜底 URL。"""
-        open_called = threading.Event()
-
-        class FakeServer:
-            def serve_forever(self):
-                open_called.wait(3)
-                raise KeyboardInterrupt
-
-            def server_close(self):
-                return None
-
-        class FakeApp:
-            password_is_set = True
-            _restart_requested = False
-
-            def __init__(self, *_a, **_k):
-                self.logs = []
-                self._server = None
-                self.port = 0
-
-            def log(self, message, component="web"):
-                self.logs.append((message, component))
-
-            def start(self):
-                return None
-
-            def stop(self):
-                return None
-
-        app = FakeApp()
-        srv = FakeServer()
-
-        def failing_open(url, **kwargs):
-            open_called.set()
-            raise RuntimeError("QA 浏览器启动失败")
-
-        with (
-            patch.object(web, "WebApp", return_value=app),
-            patch.object(web, "create_server", return_value=(srv, 5941)),
-            patch.object(web, "print_startup_banner"),
-            patch.object(web.webbrowser, "open", side_effect=failing_open),
-        ):
-            web.serve(pathlib.Path("config.yaml"), "127.0.0.1", 5940, open_browser=True)
-            # give the daemon logger thread a moment to append its fallback message
-            for _ in range(40):
-                if any("自动打开浏览器失败" in m for m, _ in app.logs):
-                    break
-                time.sleep(0.05)
-        messages = [m for m, _ in app.logs]
-        self.assertTrue(open_called.is_set())
-        self.assertTrue(any("自动打开浏览器失败" in m and "QA 浏览器启动失败" in m for m in messages), messages)
-        self.assertTrue(any("http://127.0.0.1:5941" in m for m in messages), messages)
-        self.assertIn("Web 控制台已启动: http://127.0.0.1:5941", messages)
+class LocalAppUrlTests(unittest.TestCase):
+    def test_local_app_url_formats_loopback_hosts(self):
+        self.assertEqual(web.local_app_url(" 127.0.0.1 ", 5890), "http://127.0.0.1:5890")
+        self.assertEqual(web.local_app_url("localhost", 5891), "http://localhost:5891")
+        self.assertEqual(web.local_app_url("::1", 5890), "http://[::1]:5890")
+        self.assertEqual(web.local_app_url("[::1]", 5890), "http://[::1]:5890")
 
 
 class PortDriftTests(unittest.TestCase):
@@ -298,7 +196,12 @@ class PortDriftTests(unittest.TestCase):
         self.assertNotEqual(actual, self.port, "占用端口应触发 create_server 切换")
         self.assertGreater(actual, self.port)
         self.assertEqual(self.server.server_address[1], actual)
-        self.assertEqual(web.web_console_url("127.0.0.1", actual), f"http://127.0.0.1:{actual}")
+        self.assertEqual(web.local_app_url("127.0.0.1", actual), f"http://127.0.0.1:{actual}")
+
+    def test_create_server_rejects_non_loopback_host(self):
+        for host in ("0.0.0.0", "192.168.1.20", "10.0.0.5", "::", ""):
+            with self.subTest(host=host), self.assertRaisesRegex(ValueError, "仅支持本机回环监听"):
+                web.create_server(host, 0)
 
     def test_create_server_retries_posix_eaddrinuse_without_winerror(self):
         """回归 QA-PL-2：POSIX 的 EADDRINUSE（无 winerror）也应尝试后续端口。"""
@@ -307,7 +210,7 @@ class PortDriftTests(unittest.TestCase):
 
         fake_second = FakeServer()
         err = OSError(errno.EADDRINUSE, "Address already in use")
-        with patch.object(web, "WebConsoleHTTPServer", side_effect=[err, fake_second]) as ctor:
+        with patch.object(web, "LocalHTTPServer", side_effect=[err, fake_second]) as ctor:
             srv, actual = web.create_server("127.0.0.1", 5940)
         self.assertIs(srv, fake_second)
         self.assertEqual(actual, 5941, "EADDRINUSE 后应尝试下一个候选端口")
@@ -317,7 +220,7 @@ class PortDriftTests(unittest.TestCase):
     def test_create_server_shifts_when_port_held_by_reuseaddr_listener_on_windows(self):
         """回归 QA-PL-1：Windows 上另一个 SO_REUSEADDR 监听者占用端口时也必须切换。
 
-        修复：`WebConsoleHTTPServer.allow_reuse_address = os.name != "nt"`，Windows 上
+        修复：`LocalHTTPServer.allow_reuse_address = os.name != "nt"`，Windows 上
         不再共享监听端口，bind 抛出 10048 后由 `create_server` 顺延到后续端口。
         """
         occupant = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _QuietHandler)
@@ -331,69 +234,94 @@ class PortDriftTests(unittest.TestCase):
         self.assertNotEqual(actual, 0)
 
 
-class CliOpenBrowserDispatchTests(unittest.TestCase):
-    def test_main_passes_open_alias_and_overrides_to_command_serve(self):
-        with patch.object(cli, "command_serve", return_value=0) as cmd:
-            code = cli.main(["-c", "qa-config.yaml", "serve", "--open", "--host", "0.0.0.0", "--port", "5891"])
-        self.assertEqual(code, 0)
-        args = cmd.call_args.args
-        self.assertEqual(str(args[0]), "qa-config.yaml")
-        self.assertEqual(args[1:], ("0.0.0.0", 5891, True))
+class LocalOnlyHandlerTests(unittest.TestCase):
+    def setUp(self):
+        self.server, _ = web.create_server("127.0.0.1", 0)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.05},
+            daemon=True,
+        )
+        self.thread.start()
+        self.addCleanup(self._close)
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def test_main_default_serve_does_not_open_browser(self):
-        with patch.object(cli, "command_serve", return_value=0) as cmd:
-            cli.main(["serve"])
-        self.assertEqual(cmd.call_args.args[1:], (None, None, False))
+    def _close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=3)
 
-    def test_parser_flag_alias_mutually_equivalent_and_option_order(self):
-        parser = cli.build_parser()
-        a = parser.parse_args(["serve", "--open-browser", "--port", "5899"])
-        b = parser.parse_args(["serve", "--open", "--port", "5899"])
-        self.assertEqual((a.open_browser, a.port), (True, 5899))
-        self.assertEqual((b.open_browser, b.port), (True, 5899))
-        self.assertFalse(parser.parse_args(["serve"]).open_browser)
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            parser.parse_args(["note", "--open"])  # only serve supports it
+    def _request(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=data,
+            headers=headers,
+            method=method,
+        )
+        try:
+            with self.opener.open(request, timeout=5) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            try:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
+            finally:
+                exc.close()
+
+    def test_non_loopback_get_post_and_static_are_forbidden(self):
+        cases = (
+            ("GET", "/api/config", None),
+            ("GET", "/", None),
+            ("POST", "/api/config", {"enable": False}),
+        )
+        expected = {"ok": False, "error": "仅允许本机访问"}
+        with patch.object(web.Handler, "_client_is_local", return_value=False):
+            for method, path, body in cases:
+                with self.subTest(method=method, path=path):
+                    status, payload = self._request(method, path, body)
+                    self.assertEqual(status, 403)
+                    self.assertEqual(payload, expected)
 
 
-class RunBatchAndDocsTests(unittest.TestCase):
-    def test_run_bat_bytes_are_strict_crlf_ascii_no_bom_and_expected_lines(self):
-        raw = (ROOT / "run.bat").read_bytes()
-        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "run.bat 不应带 UTF-8 BOM")
-        self.assertIn(b"\r\n", raw)
-        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "run.bat 不应有裸 LF")
-        self.assertTrue(raw.endswith(b"\r\n"), "run.bat 应以 CRLF 结尾")
-        raw.decode("ascii")  # 纯 ASCII，避免 cmd 代码页问题
-        lines = raw.decode("ascii").split("\r\n")[:-1]
-        self.assertEqual(lines[0], "@echo off")
-        self.assertIn('cd /d "%~dp0"', lines)
-        self.assertIn("title MoMoLauncher Web", lines)
-        self.assertIn("uv run python main.py serve --open-browser", lines)
-        self.assertEqual(lines[-1], "pause")
-        # 脚本不写死机器路径，也不含凭据。
-        self.assertNotIn("D:\\", raw.decode("ascii"))
-        self.assertNotIn(":\\", raw.decode("ascii"), "run.bat 不应写死任何盘符路径")
-        self.assertNotIn("Users\\", raw.decode("ascii"))
+class DocsAndReadmeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        cls.desktop_docs = (ROOT / "docs" / "desktop.md").read_text(encoding="utf-8")
+        cls.daily_note_docs = (ROOT / "docs" / "daily-note.md").read_text(encoding="utf-8")
 
-    def test_run_bat_not_ignored_and_is_new_untracked_file(self):
-        # run.bat 现在是待提交的新文件（untracked），.gitignore 不得再忽略它。
-        proc = subprocess.run(["git", "check-ignore", "-q", "run.bat"], cwd=ROOT, capture_output=True)
-        self.assertNotEqual(proc.returncode, 0, "run.bat 不应被 .gitignore 忽略")
-        gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
-        self.assertNotIn("run.bat", [x.strip() for x in gitignore.splitlines() if x.strip() and not x.startswith("#")])
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "run.bat"], cwd=ROOT, capture_output=True)
-        untracked = subprocess.run(["git", "status", "--porcelain", "--", "run.bat"], cwd=ROOT, capture_output=True, text=True)
-        self.assertTrue(tracked.returncode == 0 or "?? run.bat" in untracked.stdout, "run.bat 必须已跟踪或以待提交新文件存在")
-
-    def test_readme_is_license_and_disclaimer_only_and_docs_cover_features(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        docs = (ROOT / "docs" / "daily-note.md").read_text(encoding="utf-8")
+    def test_readme_is_license_and_disclaimer_only(self):
         for needle in ("许可", "MIT", "LICENSE", "免责声明"):
-            self.assertIn(needle, readme, f"README 缺少 {needle}")
-        for needle in ("便笺预览", "run.bat", "--open-browser", "浏览器", "启动【数据删除】"):
-            self.assertNotIn(needle, readme, f"README 应只保留许可与免责声明，不应含 {needle}")
-        for needle in ("首页便笺预览", "--open-browser", "run.bat", "快捷方式", "启动【数据删除】", "桌面设置"):
-            self.assertIn(needle, docs, f"docs 缺少 {needle}")
+            self.assertTrue(needle in self.readme, f"README 缺少 {needle!r}")
+        for needle in ("便笺预览", "run.bat", "--open-browser", "serve --open", "Web 控制台", "浏览器控制台", "浏览器模式"):
+            self.assertTrue(needle not in self.readme, f"README 应只保留许可与免责声明，不应含旧 Web UI 文案 {needle!r}")
+
+    def test_docs_describe_removed_standalone_browser_and_remaining_desktop_ui(self):
+        removed = (
+            "run.bat",
+            "--open-browser",
+            "serve --open",
+            "Web 控制台",
+            "浏览器控制台",
+            "浏览器模式",
+            "web.host",
+            "web.password",
+            "need_auth",
+            "myq_token",
+            "/api/auth",
+        )
+        for name, text in (("desktop.md", self.desktop_docs), ("daily-note.md", self.daily_note_docs)):
+            for needle in removed:
+                with self.subTest(doc=name, needle=needle):
+                    self.assertTrue(needle not in text, f"{name} 仍含已移除的独立 Web UI 文案 {needle!r}")
+        for needle in ("WebView2", "127.0.0.1", "LocalHTTPServer", "local_app_url", "momolauncher/webui"):
+            with self.subTest(doc="desktop.md", needle=needle):
+                self.assertTrue(needle in self.desktop_docs, f"desktop.md 缺少桌面内嵌界面事实 {needle!r}")
+        for needle in ("WebView2", "内嵌", "桌面窗口"):
+            with self.subTest(doc="daily-note.md", needle=needle):
+                self.assertTrue(needle in self.daily_note_docs, f"daily-note.md 缺少桌面内嵌界面事实 {needle!r}")
         self.assertTrue((ROOT / "docs" / "preview-verify.png").is_file())
 
 

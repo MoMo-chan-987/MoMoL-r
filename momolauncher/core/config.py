@@ -55,11 +55,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "retry_interval": 0.4,
         "plans": [],
     },
-    "web": {
-        "host": "127.0.0.1",
-        "port": 5890,
-        "password": "",
-    },
     # 桌面版设置：只通过 /api/desktop/settings 修改；关闭行为、安装版开机自启、原神游戏路径
     "desktop": {
         "close_behavior": CLOSE_BEHAVIOR_DEFAULT,
@@ -171,12 +166,10 @@ def normalize_config(config: dict[str, Any]) -> None:
     normalize_device(config)
     # 验证码识别（打码渠道）模块已整体移除：旧配置里的 captcha 字段直接丢弃
     config.pop("captcha", None)
+    # 独立浏览器 Web 控制台已整体移除：旧配置里的 web 段（host/port/password）直接丢弃
+    config.pop("web", None)
     # 推送功能已整体移除：旧配置里的 push 字段直接丢弃
     config.pop("push", None)
-    web = config.setdefault("web", {})
-    web.setdefault("host", "127.0.0.1")
-    web.setdefault("port", 5890)
-    web.setdefault("password", "")
     update_cfg = config.get("update")
     if not isinstance(update_cfg, dict):
         update_cfg = {}

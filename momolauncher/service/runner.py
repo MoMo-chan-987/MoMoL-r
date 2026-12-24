@@ -30,7 +30,7 @@ def run_tasks(
     """执行签到任务。
 
     ``manual_challenge``（可选）：BBS 1034 人工验证回调，原样透传给 ``BbsTasks``；
-    Web 端传 ``TaskVerificationBroker.request_challenge``，CLI/旧调用方不传（默认 None），
+    桌面端传 ``TaskVerificationBroker.request_challenge``，CLI/旧调用方不传（默认 None），
     保持「遇到 1034 只记失败跳过」的旧行为。
     """
 

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""功能裁剪回归测试：国际服 / 多余游戏与论坛 / 推送体系 已彻底移除且不回归。
+"""功能裁剪回归测试：国际服 / 多余游戏与论坛 / 推送体系 / 独立浏览器 Web UI 已彻底移除且不回归。
 
 覆盖：
 * 模块与常量：删除 overseas / onebot / qq_bot / notifier / region；GAMES、BBS_FORUMS 只保留约定项；
 * 配置默认值与旧配置清洗：push、旧 update 字段、旧游戏、旧论坛、region、shop_exchange.push；
 * 全包 AST 扫描：无残留导入 / 路由 / 方法；
 * HTTP 路由：/api/push/*、/api/qqbot/*、/api/login/cookie 均为 404；
+* Web UI：无 web 配置、无 /api/auth/*、无 serve/--open-browser/run.bat，只保留桌面回环本地 API；
 * CLI：无 push 子命令、update 选项精简、show 不再出现国际服；
 * config.example.yaml 与后端默认值一致。
 """
@@ -121,7 +122,11 @@ class RemovedModulesTests(unittest.TestCase):
 
     def test_deleted_attributes_not_exported(self):
         for obj, names in (
-            (web_mod, ("ensure_push_channel", "preserve_push_channel_secrets", "ensure_login_region")),
+            (web_mod, (
+                "ensure_push_channel", "preserve_push_channel_secrets", "ensure_login_region",
+                "serve", "open_browser_when_ready", "web_console_url", "hash_password",
+                "is_hashed_password", "check_password", "is_external_host", "AUTH_COOKIE",
+            )),
             (config_mod, ("PUSH_CHANNEL_FIELDS", "PUSH_CHANNEL_DEFAULTS", "normalize_push_channels",
                           "should_keep_push_channel", "update_notify_state_path")),
             (c, ("OS_HK4E_API", "OS_GAMES", "OS_USER_INFO_URL", "OS_USER_AGENT", "CLOUD_GAME_DISABLED_REASONS")),
@@ -249,6 +254,7 @@ class ConfigDefaultsTests(unittest.TestCase):
             config_path.write_text(
                 yaml.safe_dump({
                     "accounts": [{"name": "老账号", "region": "os"}],
+                    "web": {"host": "0.0.0.0", "port": 5890, "password": "legacy-password-hash"},
                     "push": {"enable": True, "channels": [{"provider": "qqbot", "enable": True, "app_id": "x"}]},
                     "update": {"check_on_start": False, "github_mirror": "x", "notify_on_update": False},
                     "games": {"enabled": ["starrail", "genshin"], "black_list": {"starrail": ["1"]}},
@@ -258,6 +264,7 @@ class ConfigDefaultsTests(unittest.TestCase):
                 encoding="utf-8",
             )
             loaded = load_config(config_path)
+            self.assertNotIn("web", loaded)
             self.assertNotIn("push", loaded)
             self.assertNotIn("push", loaded["shop_exchange"])
             self.assertEqual(loaded["update"], {"check_on_start": False, "check_interval_hours": 6})
@@ -270,6 +277,7 @@ class ConfigDefaultsTests(unittest.TestCase):
             # 保存后文件里也不再有旧字段
             save_config(config_path, loaded)
             saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            self.assertNotIn("web", saved)
             self.assertNotIn("push", saved)
             self.assertEqual(set(saved["update"]), {"check_on_start", "check_interval_hours"})
             self.assertEqual(saved["games"]["enabled"], ["genshin"])
@@ -309,12 +317,14 @@ class ConfigExampleTests(unittest.TestCase):
         self.assertEqual(self.data["bbs"]["forums"], [5, 2])
         self.assertNotIn("push", self.data)
         self.assertNotIn("push", self.data["shop_exchange"])
+        self.assertNotIn("web", self.data)
+        self.assertNotIn("web", DEFAULT_CONFIG)
         self.assertNotIn("region", self.data["accounts"] if isinstance(self.data["accounts"], dict) else {})
 
     def test_example_has_no_removed_features(self):
         for needle in (
             "starrail", "honkai3rd", "honkai2", "tears", "pushplus", "serverchan", "qqbot", "onebot",
-            "ghcr", "github_mirror", "notify_on_update",
+            "ghcr", "github_mirror", "notify_on_update", "open-browser", "run.bat", "web:",
         ):
             self.assertNotIn(needle, self.text, needle)
         self.assertIn("MoMoLauncher", self.text)
@@ -347,7 +357,6 @@ class PrunedRouteTests(unittest.TestCase):
         self.config_path = self.root / "config.yaml"
         save_config(self.config_path, {
             "accounts": [],
-            "web": {"host": "127.0.0.1", "port": 0, "password": ""},
             "update": {"check_on_start": False},
         })
         self._p1 = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
@@ -406,6 +415,31 @@ class PrunedRouteTests(unittest.TestCase):
                 self.assertEqual(status, 404)
                 self.assertIs(payload["ok"], False)
 
+    def test_browser_webui_auth_routes_are_gone(self):
+        for path in ("/api/auth/status", "/api/auth/setup", "/api/auth/login"):
+            with self.subTest(path=path):
+                status, payload = self.request(path, {} if path != "/api/auth/status" else None)
+                self.assertEqual(status, 404)
+                self.assertIs(payload["ok"], False)
+        for name in ("need_auth", "password_is_set", "auth_status", "auth_setup", "auth_login", "_sessions"):
+            self.assertFalse(hasattr(self.app, name), name)
+
+    def test_non_loopback_clients_are_forbidden_everywhere(self):
+        with patch.object(web_mod.Handler, "_client_is_local", return_value=False):
+            for path, body in (
+                ("/api/config", None),
+                ("/api/status", None),
+                ("/api/update/status", None),
+                ("/api/desktop/info", None),
+                ("/api/config", {"accounts": []}),
+                ("/api/desktop/settings", {"close_behavior": "exit"}),
+                ("/api/update/install", {}),
+            ):
+                with self.subTest(path=path, body=body):
+                    status, payload = self.request(path, body)
+                    self.assertEqual(status, 403)
+                    self.assertEqual(payload, {"ok": False, "error": "仅允许本机访问"})
+
     def test_surviving_routes_still_exist(self):
         for path in ("/api/config", "/api/status", "/api/update/status", "/api/desktop/info", "/api/device"):
             with self.subTest(path=path):
@@ -432,7 +466,6 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         self.config_path = self.root / "config.yaml"
         save_config(self.config_path, {
             "accounts": [{"name": "账号", "cookie": "ltoken_v2=x", "stuid": "10001", "stoken": "s"}],
-            "web": {"host": "127.0.0.1", "port": 0, "password": ""},
             "update": {"check_on_start": False},
             "desktop": {"close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe"},
             "push": {"enable": True, "channels": [{"provider": "pushplus", "enable": True, "token": "x"}]},

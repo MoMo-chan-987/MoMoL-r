@@ -255,7 +255,6 @@ class DesktopApp:
         # 安装版一键更新下载/校验完成后，由更新器调用该回调退出应用，给静默安装让出文件锁。
         web_app.quit_callback = self._quit_for_update
         web_module.Handler.app = web_app
-        # 桌面版为本机回环窗口，不要求用户先设置外网访问密码；后端 need_auth 已按 host 处理。
         server, actual_port = web_module.create_server("127.0.0.1", port)
         web_app.port = actual_port
         web_app._server = server
@@ -269,8 +268,8 @@ class DesktopApp:
             daemon=True,
         )
         self._http_thread.start()
-        url = web_module.web_console_url("127.0.0.1", actual_port)
-        self._log(f"MoMoLauncher 桌面版已启动，Web 服务: {url}", "desktop")
+        url = web_module.local_app_url("127.0.0.1", actual_port)
+        self._log(f"MoMoLauncher 桌面版已启动，本地界面服务: {url}", "desktop")
         return url
 
     # ---- 窗口事件 -------------------------------------------------------

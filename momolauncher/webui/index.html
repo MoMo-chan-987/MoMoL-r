@@ -61,9 +61,6 @@
         <path d="m7 10 5 5 5-5"></path>
         <path d="M5 20h14"></path>
       </symbol>
-      <symbol id="i-star" viewBox="0 0 24 24">
-        <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"></path>
-      </symbol>
       <symbol id="i-note" viewBox="0 0 24 24">
         <path d="M7 3h7l4 4v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"></path>
         <path d="M14 3v4h4"></path>
@@ -391,6 +388,46 @@
                   </label>
                 </div>
                 <p class="desktop-exm-note" id="desktopExmState">正在读取 Ex_M 状态…</p>
+                <div class="desktop-exm-options" id="desktopExmOptions" role="group" aria-labelledby="desktopExmOptionsTitle">
+                  <div class="desktop-exm-options-head">
+                    <strong id="desktopExmOptionsTitle">Ex_M 启动选项</strong>
+                    <span>写入 <code>Release/config</code></span>
+                  </div>
+                  <div class="form-grid compact desktop-exm-grid">
+                    <label>
+                      <span>帧率上限 <code>fpsvalue</code></span>
+                      <input
+                        id="desktopExmFps"
+                        type="number"
+                        min="1"
+                        max="1000"
+                        step="1"
+                        inputmode="numeric"
+                        placeholder="未设置"
+                        aria-label="Ex_M 帧率上限 fpsvalue"
+                        disabled
+                      />
+                      <small class="desktop-hint">单位 FPS，建议按显示器刷新率填写（如 60 / 120 / 144 / 240）；具体支持范围以 Ex_M 版本为准。</small>
+                    </label>
+                    <div class="desktop-exm-switches">
+                      <label class="check-row desktop-exm-toggle">
+                        <input id="desktopExmNdither" type="checkbox" aria-label="Ex_M 去除虚化 ndither" disabled />
+                        <span>
+                          去除虚化 <code>ndither</code>
+                          <small>1 = 完全去除虚化，0 = 保留默认虚化</small>
+                        </span>
+                      </label>
+                      <label class="check-row desktop-exm-toggle">
+                        <input id="desktopExmHideuid" type="checkbox" aria-label="Ex_M 隐藏 UID hideuid" disabled />
+                        <span>
+                          隐藏 UID <code>hideuid</code>
+                          <small>隐藏 = 1，显示 = 0（隐藏范围以 Ex_M 版本为准）</small>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                  <p class="desktop-exm-options-note" id="desktopExmOptionsHint">正在读取 Ex_M 选项…</p>
+                </div>
                 <p class="desktop-status is-hidden" id="desktopStatus" role="status" aria-live="polite"></p>
                 <div class="desktop-actions">
                   <button class="ghost" id="desktopRetryBtn" type="button" title="重新读取桌面设置">

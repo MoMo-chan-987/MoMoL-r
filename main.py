@@ -2,7 +2,7 @@
 """MoMoLauncher 统一入口。
 
 - 无参数、``desktop``、``--desktop`` 或 ``--autostart``：启动 WebView2 桌面窗口；
-- ``serve``、``note``、``run``、``login`` 等参数：沿用命令行 / 浏览器控制台模式；
+- ``note``、``run``、``login``、``show``、``update`` 等参数：命令行模式；
 - 打包态从 exe 所在目录解析默认 ``config.yaml``、``data/``、``logs/``（便携模式）。
 
 打包为 windowed exe 时，命令行子命令会尝试附加到父控制台，便于在终端使用 CLI。

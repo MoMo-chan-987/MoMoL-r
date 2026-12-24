@@ -172,9 +172,9 @@ class EntrypointTests(unittest.TestCase):
 
     def test_cli_commands_dispatch_to_cli(self):
         with patch("momolauncher.cli.main", return_value=0) as cli_main:
-            code = entry.main(["serve", "--port", "5891"])
+            code = entry.main(["note", "--json"])
         self.assertEqual(code, 0)
-        cli_main.assert_called_once_with(["serve", "--port", "5891"])
+        cli_main.assert_called_once_with(["note", "--json"])
 
     def test_frozen_cli_gets_exe_dir_config(self):
         with (
@@ -185,10 +185,10 @@ class EntrypointTests(unittest.TestCase):
             patch.object(entry, "_ensure_std_streams"),
             patch("momolauncher.cli.main", return_value=0) as cli_main,
         ):
-            entry.main(["serve", "--open-browser"])
+            entry.main(["note", "--json"])
         args = cli_main.call_args.args[0]
         self.assertEqual(args[:2], ["-c", r"D:\Fake\MoMoLauncher\config.yaml"])
-        self.assertEqual(args[2:], ["serve", "--open-browser"])
+        self.assertEqual(args[2:], ["note", "--json"])
 
     def test_frozen_cli_respects_explicit_config(self):
         with (

@@ -43,15 +43,6 @@ const ACCOUNTS_VISIBLE = 3;      // 账号栏最多同时露出几个账号，�
 const PANEL_STATE_KEY = "momolauncher.panels";
 const GITHUB_REPO_URL = "https://github.com/MoMo-chan-987/MoMoL-r";
 const GITHUB_RELEASE_URL = "https://github.com/MoMo-chan-987/MoMoL-r/releases";
-const STAR_PROMPT_KEY = "momolauncher.starPrompt";
-const STAR_FIRST_CHECKIN_DELAY_MS = 1500;           // 首次执行签到完成后延迟 1.5 秒弹出
-const STAR_REVISIT_DELAY_MS = 30 * 1000;            // 后续下次进入管理界面延迟 30 秒弹出
-const STAR_MIN_REVISIT_GAP_MS = 5 * 60 * 1000;      // 防抖：刚关闭后短时间内刷新页面不重复弹
-let starPromptTimer = null;
-let starPromptShownThisVisit = false;
-let starPromptStatusInitialized = false;
-let lastSchedulerRunning = false;
-let lastSchedulerRunAt = "";
 const LOG_PANEL_GAP = 16;        // 日志栏贴着窗口底部时留的边距（与桌面端 .shell 上下边距对齐）
 const LOG_PANEL_TOP = 16;        // 同 CSS 里 .side-column 的 sticky top
 let logFitQueued = false;
@@ -1126,7 +1117,6 @@ async function refreshStatus() {
     }
   }
   lastLoginStatus = login.status || "";
-  observeCheckinForStarPrompt(scheduler);
   handleTaskVerification(status.task_verification || null);
 }
 
@@ -1643,7 +1633,7 @@ function showGeetestDialog(data, options = {}) {
 // BBS 社区任务 1034：轮询发现待人工验证 → 自动弹米游社安全验证 → 完成/取消
 // ---------------------------------------------------------------------------
 function taskVerificationConflict() {
-  if (document.querySelector(".modal-overlay") || document.getElementById("authOverlay")) return true;
+  if (document.querySelector(".modal-overlay")) return true;
   if (noteVerifying) return true;
   if (activeView === NOTE_VIEW && noteLoading) return true;
   return false;
@@ -2606,6 +2596,9 @@ const DESKTOP_CLOSE_BEHAVIOR_OPTIONS = [
   { value: "exit", label: "直接退出程序" },
 ];
 const DESKTOP_SAVE_LABEL = "保存桌面设置";
+const DESKTOP_EXM_FPS_MIN = 1;
+const DESKTOP_EXM_FPS_MAX = 1000;
+const DESKTOP_EXM_FPS_ERROR = `帧率上限 fpsvalue 必须是 ${DESKTOP_EXM_FPS_MIN}–${DESKTOP_EXM_FPS_MAX} 的整数`;
 
 function desktopErrorText(error, fallback = "操作失败，请稍后重试。") {
   const raw = String(error?.message ?? "").trim();
@@ -2662,7 +2655,7 @@ function stopGameStartPolling() {
 }
 
 // 点击启动后轮询原神进程；检测到已启动则调用桌面壳 API 自动最小化到任务栏。
-// 只在桌面窗口（有 pywebview API）中启动轮询；浏览器模式不尝试最小化。
+// 只在桌面窗口（有 pywebview API）中启动轮询；没有桌面 API 时不尝试最小化。
 function startGameStartPolling() {
   if (!window.pywebview?.api?.minimize_window) return;
   stopGameStartPolling();
@@ -2740,7 +2733,7 @@ function renderDesktopSettings() {
           info.local === false ? "仅本机可操作" : "本机可操作"
         }</span>`,
       );
-      tags.push(`<span class="desktop-tag">${info.desktop_mode ? "桌面版" : "浏览器版"}</span>`);
+      tags.push(`<span class="desktop-tag">${info.desktop_mode ? "桌面版" : "本地模式"}</span>`);
       tags.push(
         `<span class="desktop-tag ${info.exm_available ? "ok" : "warn"}">${
           info.exm_available ? "Ex_M 已就绪" : "未找到 Ex_M"
@@ -2791,6 +2784,52 @@ function renderDesktopSettings() {
   if (gameInput) {
     gameInput.value = draft ? String(draft.game_path ?? "") : String(info?.game_path ?? "");
     gameInput.disabled = !editable;
+  }
+
+  // Ex_M 启动选项：fpsvalue / ndither / hideuid（直接读写 Release/config）
+  const exm = info?.exm_options && typeof info.exm_options === "object" ? info.exm_options : null;
+  const exmEditable = editable && Boolean(info?.exm_config_available) && Boolean(exm);
+  const fpsInput = $("desktopExmFps");
+  if (fpsInput) {
+    const storedFps =
+      exm?.fpsvalue === null || exm?.fpsvalue === undefined ? "" : String(exm.fpsvalue);
+    fpsInput.value = draft ? String(draft.exm_fpsvalue ?? "") : storedFps;
+    fpsInput.disabled = !exmEditable;
+  }
+  const nditherInput = $("desktopExmNdither");
+  if (nditherInput) {
+    nditherInput.checked = draft ? Boolean(draft.exm_ndither) : Boolean(exm?.ndither);
+    nditherInput.disabled = !exmEditable;
+  }
+  const hideuidInput = $("desktopExmHideuid");
+  if (hideuidInput) {
+    hideuidInput.checked = draft ? Boolean(draft.exm_hideuid) : Boolean(exm?.hideuid);
+    hideuidInput.disabled = !exmEditable;
+  }
+  const exmOptionsHint = $("desktopExmOptionsHint");
+  if (exmOptionsHint) {
+    let text = "修改后写入 Ex_M 的 config，下次启动原神时生效（游戏运行中不会立即生效）；其它配置行与注释保持不变。";
+    let tone = "";
+    if (loading && !info) {
+      text = "正在读取 Ex_M 启动选项…";
+    } else if (!info) {
+      text = "Ex_M 启动选项暂不可用，请重新读取桌面信息。";
+      tone = "warn";
+    } else if (info.local === false) {
+      text = "仅可在运行 MoMoLauncher 的电脑上修改 Ex_M 启动选项。";
+      tone = "warn";
+    } else if (!info.exm_available) {
+      text = "未找到 Ex_M 启动器，暂不能修改启动选项。";
+      tone = "warn";
+    } else if (!info.exm_config_available) {
+      text = "未找到 Ex_M 配置文件（Release/config），启动选项暂不可修改。";
+      tone = "warn";
+    } else if (!exm) {
+      text = "Ex_M 配置文件暂时无法读取，请重新读取后再试。";
+      tone = "warn";
+    }
+    exmOptionsHint.textContent = text;
+    exmOptionsHint.className = `desktop-exm-options-note${tone ? ` ${tone}` : ""}`;
   }
 
   const exmNote = $("desktopExmState");
@@ -2880,19 +2919,68 @@ async function saveDesktopSettings() {
     renderDesktopSettings();
     return;
   }
-  // 只提交实际改动的字段：未改动的 game_path 不发送，避免空值/旧路径被后端校验拒绝。
-  const payload = {};
   const closeValue = String($("desktopCloseBehavior")?.value || "");
+  const autoValue = Boolean($("desktopAutostart")?.checked);
+  const originalPath = String(desktopInfo.game_path ?? "").trim();
+  const nextPath = String($("desktopGamePath")?.value ?? "").trim();
+  const exmFpsValue = String($("desktopExmFps")?.value ?? "").trim();
+  const exmNditherValue = $("desktopExmNdither")?.checked ? 1 : 0;
+  const exmHideuidValue = $("desktopExmHideuid")?.checked ? 1 : 0;
+  const draftSnapshot = {
+    close_behavior: closeValue,
+    autostart: autoValue,
+    game_path: String($("desktopGamePath")?.value ?? ""),
+    exm_fpsvalue: exmFpsValue,
+    exm_ndither: Boolean(exmNditherValue),
+    exm_hideuid: Boolean(exmHideuidValue),
+  };
+  const failValidation = (text) => {
+    desktopDraft = draftSnapshot;
+    desktopSaveMessage = { tone: "error", text };
+    renderDesktopSettings();
+    showToast(text);
+  };
+
+  // 只提交实际改动的字段：未改动的 game_path / Ex_M 选项不发送，避免空值/旧值被后端校验拒绝。
+  const payload = {};
   if (closeValue && closeValue !== String(desktopInfo.close_behavior || "")) {
     payload.close_behavior = closeValue;
   }
   if (desktopInfo.autostart_supported) {
-    const autoValue = Boolean($("desktopAutostart")?.checked);
     if (autoValue !== Boolean(desktopInfo.autostart)) payload.autostart = autoValue;
   }
-  const originalPath = String(desktopInfo.game_path ?? "").trim();
-  const nextPath = String($("desktopGamePath")?.value ?? "").trim();
   if (nextPath !== originalPath) payload.game_path = nextPath;
+  const exmInfo =
+    desktopInfo.exm_options && typeof desktopInfo.exm_options === "object" ? desktopInfo.exm_options : null;
+  if (desktopInfo.exm_config_available && exmInfo) {
+    const exmUpdates = {};
+    const originalFps =
+      exmInfo.fpsvalue === null || exmInfo.fpsvalue === undefined ? "" : String(exmInfo.fpsvalue);
+    if (exmFpsValue !== originalFps) {
+      if (!/^\d+$/.test(exmFpsValue)) {
+        failValidation(DESKTOP_EXM_FPS_ERROR);
+        return;
+      }
+      const fpsNumber = Number(exmFpsValue);
+      if (!Number.isInteger(fpsNumber) || fpsNumber < DESKTOP_EXM_FPS_MIN || fpsNumber > DESKTOP_EXM_FPS_MAX) {
+        failValidation(DESKTOP_EXM_FPS_ERROR);
+        return;
+      }
+      exmUpdates.fpsvalue = fpsNumber;
+    }
+    // config 中缺失的开关不强行补写；用户主动开启时才写入 1，已有值则仅在勾选状态变化时写回。
+    if (exmInfo.ndither === null || exmInfo.ndither === undefined) {
+      if (exmNditherValue === 1) exmUpdates.ndither = 1;
+    } else if (exmNditherValue !== Number(exmInfo.ndither)) {
+      exmUpdates.ndither = exmNditherValue;
+    }
+    if (exmInfo.hideuid === null || exmInfo.hideuid === undefined) {
+      if (exmHideuidValue === 1) exmUpdates.hideuid = 1;
+    } else if (exmHideuidValue !== Number(exmInfo.hideuid)) {
+      exmUpdates.hideuid = exmHideuidValue;
+    }
+    if (Object.keys(exmUpdates).length) payload.exm_options = exmUpdates;
+  }
   if (!Object.keys(payload).length) {
     desktopSaveMessage = { tone: "ok", text: "没有需要保存的改动。" };
     renderDesktopSettings();
@@ -2901,11 +2989,7 @@ async function saveDesktopSettings() {
   }
   desktopSaving = true;
   desktopSaveMessage = { tone: "", text: "" };
-  desktopDraft = {
-    close_behavior: closeValue,
-    autostart: Boolean($("desktopAutostart")?.checked),
-    game_path: String($("desktopGamePath")?.value ?? ""),
-  };
+  desktopDraft = draftSnapshot;
   renderDesktopSettings();
   try {
     const data = await api("/api/desktop/settings", {
@@ -2945,7 +3029,7 @@ function bindDesktopEvents() {
     loadDesktopInfo();
   });
   $("desktopSettings")?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target?.id === "desktopGamePath") {
+    if (event.key === "Enter" && ["desktopGamePath", "desktopExmFps"].includes(event.target?.id)) {
       event.preventDefault();
       saveDesktopSettings();
     }
@@ -3603,7 +3687,7 @@ function renderUpdatePanel() {
   const disabled = busy ? "disabled" : "";
   const currentVersion = updateVersionText(check?.current || local.version);
   const latestVersion = updateVersionText(check?.latest);
-  const modeText = local.mode === "desktop" ? "桌面版" : local.mode === "browser" ? "浏览器版" : String(local.mode || "未知");
+  const modeText = local.mode === "desktop" ? "桌面版" : "本地模式";
 
   let latestHtml = `<span class="update-muted">${isChecking ? "正在检查 GitHub Release…" : "尚未检查"}</span>`;
   if (check) {
@@ -3793,191 +3877,6 @@ function bindUpdateEvents() {
     renderUpdatePanel();
     updateTopbarBadge();
   });
-}
-
-// ---------------------------------------------------------------------------
-// GitHub Star 引导弹窗
-// ---------------------------------------------------------------------------
-function readStarPromptState() {
-  if (typeof localStorage === "undefined") {
-    return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
-  }
-  try {
-    const raw = localStorage.getItem(STAR_PROMPT_KEY);
-    if (!raw) {
-      return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
-    }
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") {
-      return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
-    }
-    return {
-      hasRunCheckin: Boolean(parsed.hasRunCheckin),
-      shownCount: Number(parsed.shownCount) || 0,
-      lastShownAt: Number(parsed.lastShownAt) || 0,
-      dismissed: Boolean(parsed.dismissed),
-    };
-  } catch {
-    return { hasRunCheckin: false, shownCount: 0, lastShownAt: 0, dismissed: false };
-  }
-}
-
-function writeStarPromptState(state) {
-  if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(STAR_PROMPT_KEY, JSON.stringify(state));
-  } catch {
-    // 无痕模式或禁用存储时静默忽略
-  }
-}
-
-function canShowStarPromptOnRevisit(now = Date.now()) {
-  if (starPromptShownThisVisit) return false;
-  const state = readStarPromptState();
-  if (state.dismissed) return false;
-  if (!state.hasRunCheckin) return false;
-  if (state.lastShownAt && now - state.lastShownAt < STAR_MIN_REVISIT_GAP_MS) {
-    return false;
-  }
-  return true;
-}
-
-function queueStarPrompt(delayMs, reason = "revisit") {
-  if (starPromptShownThisVisit || starPromptTimer) return;
-  const state = readStarPromptState();
-  if (state.dismissed) return;
-  starPromptTimer = setTimeout(() => {
-    starPromptTimer = null;
-    if (starPromptShownThisVisit) return;
-    const latest = readStarPromptState();
-    if (latest.dismissed) return;
-    if (reason === "revisit" && !canShowStarPromptOnRevisit()) return;
-    if (!showStarPromptModal()) {
-      // 当前有其他弹窗或登录遮罩打开时稍后再试，避免叠层打断用户操作
-      queueStarPrompt(10 * 1000, reason);
-    }
-  }, delayMs);
-}
-
-function observeCheckinForStarPrompt(scheduler) {
-  const running = Boolean(scheduler?.running);
-  const lastRun = String(scheduler?.last_run || "");
-  const lastError = String(scheduler?.last_error || "");
-  const justFinished =
-    starPromptStatusInitialized &&
-    !running &&
-    (lastSchedulerRunning || (Boolean(lastRun) && lastRun !== lastSchedulerRunAt));
-
-  if (!starPromptStatusInitialized) {
-    starPromptStatusInitialized = true;
-    // 若后台早已执行过签到（例如老用户升级后打开管理界面），同样纳入下次进入延迟提醒
-    if (lastRun && !running) {
-      const state = readStarPromptState();
-      if (!state.hasRunCheckin) {
-        writeStarPromptState({ ...state, hasRunCheckin: true });
-      }
-      if (canShowStarPromptOnRevisit()) {
-        queueStarPrompt(STAR_REVISIT_DELAY_MS, "revisit");
-      }
-    }
-  } else if (justFinished && !lastError) {
-    const state = readStarPromptState();
-    if (!state.hasRunCheckin) {
-      writeStarPromptState({ ...state, hasRunCheckin: true });
-    }
-    if (!state.dismissed && !starPromptShownThisVisit && state.shownCount === 0) {
-      queueStarPrompt(STAR_FIRST_CHECKIN_DELAY_MS, "first_checkin");
-    }
-  }
-
-  lastSchedulerRunning = running;
-  lastSchedulerRunAt = lastRun;
-}
-
-function showStarPromptModal(now = Date.now()) {
-  if (document.querySelector(".modal-overlay") || document.getElementById("authOverlay")) {
-    return false;
-  }
-  starPromptShownThisVisit = true;
-  const current = readStarPromptState();
-  writeStarPromptState({
-    ...current,
-    hasRunCheckin: true,
-    shownCount: current.shownCount + 1,
-    lastShownAt: now,
-  });
-
-  const overlay = document.createElement("div");
-  overlay.className = "modal-overlay";
-  overlay.id = "starPromptOverlay";
-  overlay.innerHTML = `
-    <div class="modal-card star-modal-card" role="dialog" aria-modal="true" aria-labelledby="starPromptTitle">
-      <div class="modal-head">
-        <div class="star-modal-hero">
-          <span class="star-modal-icon" aria-hidden="true">
-            <svg><use href="#i-star"></use></svg>
-          </span>
-          <div>
-            <h2 id="starPromptTitle">觉得 MoMoLauncher 好用吗？</h2>
-            <p>免费开源项目，欢迎去 GitHub 点一颗 Star 支持一下！</p>
-          </div>
-        </div>
-        <button class="ghost icon-only" type="button" data-star-action="snooze" title="稍后再说">
-          <svg><use href="#i-x"></use></svg>
-        </button>
-      </div>
-      <p class="star-modal-body">
-        如果 MoMoLauncher 帮到了你，点个 Star 就是对项目持续维护和适配新接口的最大鼓励。
-      </p>
-      <div class="star-modal-actions">
-        <button class="star-modal-dismiss" type="button" data-star-action="dismiss">
-          已 Star，不再提示
-        </button>
-        <div class="star-modal-right">
-          <button class="ghost" type="button" data-star-action="snooze">稍后再说</button>
-          <button class="primary star-modal-cta" type="button" data-star-action="go">
-            <svg><use href="#i-star"></use></svg>
-            <span>去 GitHub 点 Star</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-  document.body.insertBefore(overlay, document.querySelector(".toast"));
-
-  const closeWith = (mode) => {
-    const latest = readStarPromptState();
-    const ts = Date.now();
-    if (mode === "go" || mode === "dismiss") {
-      writeStarPromptState({ ...latest, lastShownAt: ts, dismissed: true });
-      if (mode === "go") openExternal(GITHUB_REPO_URL);
-      showToast(mode === "go" ? "感谢支持！欢迎在 GitHub 点亮 Star" : "感谢支持，后续不再提示");
-    } else {
-      writeStarPromptState({ ...latest, lastShownAt: ts, dismissed: false });
-    }
-    overlay.remove();
-  };
-
-  overlay.querySelectorAll("[data-star-action]").forEach((el) => {
-    el.addEventListener("click", () => closeWith(el.dataset.starAction));
-  });
-  overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) closeWith("snooze");
-  });
-  overlay.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeWith("snooze");
-  });
-  return true;
-}
-
-function scheduleStarPrompt() {
-  if (starPromptTimer) {
-    clearTimeout(starPromptTimer);
-    starPromptTimer = null;
-  }
-  if (canShowStarPromptOnRevisit()) {
-    queueStarPrompt(STAR_REVISIT_DELAY_MS, "revisit");
-  }
 }
 
 function refreshDashboard() {
@@ -5660,97 +5559,8 @@ if (typeof window !== "undefined") {
 }
 switchView(activeView, { animate: false });
 
-// ---------------------------------------------------------------------------
-// 认证流程
-// ---------------------------------------------------------------------------
-function isAuthError(error) {
-  return error?.message === "未登录" || error?.status === 401;
-}
-
-async function checkAuthAndInit() {
-  try {
-    const authStatus = await api("/api/auth/status");
-    if (!authStatus.need_auth) {
-      startApp();
-      return;
-    }
-    // 需要认证时，先试探一个受保护接口判断 session 是否仍然有效
-    try {
-      await api("/api/config");
-      startApp();
-    } catch {
-      showAuthPage(authStatus.password_set);
-    }
-  } catch {
-    startApp();
-  }
-}
-
-function showAuthPage(passwordSet) {
-  const shell = document.querySelector(".shell");
-  shell.style.display = "none";
-
-  const subtitle = passwordSet ? "请输入访问密码" : "首次使用，请设置外网访问密码";
-  const buttonText = passwordSet ? "登录" : "设置密码";
-  const inputPlaceholder = passwordSet ? "输入密码" : "设置密码（至少 8 位）";
-
-  const overlay = document.createElement("div");
-  overlay.className = "auth-overlay";
-  overlay.id = "authOverlay";
-  overlay.innerHTML = `
-    <div class="auth-card">
-      <span class="brand-mark">
-        <img src="/assets/momo-logo.png" alt="MoMoLauncher" />
-      </span>
-      <h2>MoMoLauncher</h2>
-      <p class="auth-subtitle">${subtitle}</p>
-      <input id="authPassword" type="password" placeholder="${inputPlaceholder}" autocomplete="current-password" />
-      <button class="primary" id="authSubmit" type="button">${buttonText}</button>
-      <p class="auth-error" id="authError"></p>
-    </div>
-  `;
-  document.body.insertBefore(overlay, document.querySelector(".toast"));
-
-  const passwordInput = document.getElementById("authPassword");
-  const submitBtn = document.getElementById("authSubmit");
-  const errorEl = document.getElementById("authError");
-
-  const submit = async () => {
-    const password = passwordInput.value.trim();
-    if (!password) {
-      errorEl.textContent = "请输入密码";
-      return;
-    }
-    if (!passwordSet && password.length < 8) {
-      errorEl.textContent = "密码至少 8 位";
-      return;
-    }
-    submitBtn.disabled = true;
-    errorEl.textContent = "";
-    try {
-      const endpoint = passwordSet ? "/api/auth/login" : "/api/auth/setup";
-      await api(endpoint, {
-        method: "POST",
-        body: JSON.stringify({ password }),
-      });
-      overlay.remove();
-      shell.style.display = "";
-      startApp();
-    } catch (error) {
-      errorEl.textContent = error.message || "操作失败";
-      submitBtn.disabled = false;
-    }
-  };
-
-  submitBtn.addEventListener("click", submit);
-  passwordInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") submit();
-  });
-  passwordInput.focus();
-}
-
 function startApp() {
-  // 首次渲染和重新登录后都按当前账号查询，浏览器后退恢复页面时也更新一次。
+  // 首次渲染后按当前账号查询；从 WebView 后退恢复页面时也更新一次。
   accountBalances.clear();
   window.onpageshow = (event) => {
     if (event.persisted) refreshAccountBalances();
@@ -5764,22 +5574,13 @@ function startApp() {
       return refreshStatus();
     })
     .catch((error) => {
-      if (isAuthError(error)) {
-        checkAuthAndInit();
-        return;
-      }
       showToast(error.message);
     });
   setInterval(updateShopCountdowns, 1000);
   setInterval(updateNoteLive, 1000);
   setInterval(() => {
-    refreshStatus().catch((error) => {
-      if (isAuthError(error)) {
-        checkAuthAndInit();
-      }
-    });
+    refreshStatus().catch(() => {});
   }, 3000);
-  scheduleStarPrompt();
 }
 
-checkAuthAndInit();
+startApp();
