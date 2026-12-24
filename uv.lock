@@ -174,7 +174,7 @@ wheels = [
 
 [[package]]
 name = "momolauncher"
-version = "12251"
+version = "12250"
 source = { virtual = "." }
 dependencies = [
     { name = "httpx" },
