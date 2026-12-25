@@ -2,6 +2,6 @@
   "format": "momo-launch-policy",
   "schema": 1,
   "key_id": "momo-launch-policy-2026-1",
-  "payload": "eyJpc3N1ZWRfYXQiOiIyMDI2LTEyLTI1VDEyOjM0OjU5WiIsInJldmlzaW9uIjoxLCJydWxlcyI6W10sInNjaGVtYSI6MX0",
-  "signature": "6LAlQL_UwHRDKaLAyC7Wh2K73hY0U4qpsuBUApR3_fhRfx-3Nmv6ze3o7l0MBN3AIQlUrqLFGURh_O1OzL1NAg"
+  "payload": "eyJpc3N1ZWRfYXQiOiIyMDI2LTEyLTI1VDEyOjQ0OjU3WiIsInJldmlzaW9uIjoyLCJydWxlcyI6W3siYWN0aW9uIjoiZm9yY2VfZ2Z1IiwiaWQiOiJmb3JjZS0yIiwibWF0Y2giOnt9LCJub3RpY2UiOiLlvZPliY0gRXhIIOS4jua4uOaIj-eJiOacrOWtmOWcqOWFvOWuuemjjumZqe-8jOW3suS4tOaXtuWIh-aNouWIsOWkh-eUqOWQr-WKqOWZqCBHRlXjgIIiLCJyZWFzb24iOiLkupHmjqflj5HluIPpooTmvJTvvJrpqozor4HlupTmgKXpmY3nuqfnrZbnlaUifV0sInNjaGVtYSI6MX0",
+  "signature": "Tteakz71qEULDbo2hy0P-w4ltegyMr3wrkqZDFYRBQKf95CGAyE_jx9aOUyxNevFtZkzjENsAsdVXdDSm3RxAw"
 }
