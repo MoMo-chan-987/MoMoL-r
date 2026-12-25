@@ -47,8 +47,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install cryptography
-        run: python -m pip install --disable-pip-version-check cryptography
+      - name: Install policy dependencies
+        run: python -m pip install --disable-pip-version-check cryptography httpx PyYAML
 
       - name: Read current control policy
         run: |
