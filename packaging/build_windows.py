@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -172,6 +173,35 @@ def copy_exm() -> None:
     print(f"已复制 Ex_M -> {target}")
 
 
+def clear_exm_dist_gamepath() -> None:
+    """新用户不能继承构建机本地的 Ex_M 游戏路径；发布包中的 gamepath 必须为空。"""
+    config = APP_DIST / "ex_m" / "Release" / "config"
+    if not config.is_file():
+        raise SystemExit(f"构建中止：缺少 Ex_M 配置 {config}")
+    text = config.read_bytes().decode("utf-8", errors="surrogateescape")
+    output: list[str] = []
+    found = False
+    for line in text.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        if re.match(r"^\s*gamepath\s*=", content, flags=re.IGNORECASE):
+            if not found:
+                output.append("gamepath=" + line[len(content):])
+                found = True
+            continue
+        output.append(line)
+    if not found:
+        if output and not output[-1].endswith(("\n", "\r")):
+            output[-1] += "\n"
+        output.append("gamepath=\n")
+    config.write_text(
+        "".join(output),
+        encoding="utf-8",
+        errors="surrogateescape",
+        newline="",
+    )
+    print("已清空 dist 中 Ex_M 的 gamepath（避免新用户继承构建机游戏路径）")
+
+
 def build_installer() -> pathlib.Path:
     iscc = find_iscc()
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
@@ -209,6 +239,7 @@ def main() -> int:
         build_exe()
     if not (APP_DIST / "ex_m" / "Release" / "loader.release.exe").exists():
         copy_exm()
+    clear_exm_dist_gamepath()
     copy_gfu()
     assert_clean_dist()
     if not args.skip_installer:

@@ -1492,6 +1492,7 @@ button.brand:hover { background: transparent; border: 0; color: inherit; }
 .view-settings .update-panel .device-facts { margin-bottom: 8px; }
 .view-settings .update-panel .update-install-head strong { color: var(--text-1); }
 .view-settings .update-panel .update-install-head span { color: var(--text-3); }
+.view-settings .update-panel .update-install:not(.is-error) .update-install-head .update-install-badge { color: var(--accent); }
 
 /* titlebar + no custom frame buttons (native frame retained after the frameless spike) */
 .titlebar { padding-right: 22px; }
@@ -1935,3 +1936,58 @@ body.theme-twilight {
 .unsaved-settings-dialog .dialog-foot { flex-wrap: wrap; gap: 12px; }
 .unsaved-settings-dialog .dialog-foot .btn-row { flex-wrap: wrap; }
 
+/* Ex_M 隐藏控制台后的原生启动信息 */
+.launch-feedback-layer { position: fixed; z-index: 150; }
+.launch-feedback-layer[hidden] { display: none; }
+.launch-feedback-dialog { width: min(640px, calc(100vw - 50px)); }
+.launch-feedback-dialog .dialog-foot { flex-wrap: wrap; }
+.launch-feedback-body {
+  display: grid;
+  gap: 7px;
+  min-height: 82px;
+  padding: 16px 0 2px;
+  color: var(--text-1);
+}
+.launch-feedback-empty {
+  margin: 0;
+  padding: 15px 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.launch-feedback-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(238, 222, 255, .035);
+}
+.launch-feedback-row > span {
+  padding-top: 1px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.launch-feedback-row strong {
+  min-width: 0;
+  color: var(--text-1);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.launch-feedback-row.is-message {
+  display: block;
+  padding: 2px;
+  border-color: transparent;
+  background: transparent;
+  text-align: center;
+}
+.launch-feedback-row.is-message strong { color: var(--text-2); }
+.launch-feedback-row.is-message.is-loading strong { color: var(--accent-strong); }
+.launch-feedback-row.is-message.is-done strong { color: var(--ok); }
+.launch-feedback-row.is-message.is-error strong { color: var(--danger); }

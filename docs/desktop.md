@@ -1,6 +1,6 @@
 # MoMoLauncher 桌面版说明
 
-> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12253`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。从 12242 起不再提供独立浏览器 Web UI；桌面窗口的内嵌本地界面与 CLI 保留，详见 §1.1 与 §2。
+> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12260`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。从 12242 起不再提供独立浏览器 Web UI；桌面窗口的内嵌本地界面与 CLI 保留，详见 §1.1 与 §2。
 
 ## 0. 当前界面（2026-12 UI 重构，Gate B/C）
 
@@ -19,7 +19,7 @@
 - **官方内容缓存**：`<data_dir>/official-content/feed.json` + `images/<media_id>.<ext>`，媒体 id 为 `sha256(原始 URL)[:16]`。TTL 30 分钟，图片按需下载，总上限 64 MiB（按 mtime LRU），刷新会清未引用图片；feed 失败时若有旧缓存返回 `stale`，完全无缓存才 `unavailable`。媒体只接受 https 的 `mihoyo.com` / `miyoushe.com`（含子域名）、webp/png/jpeg、magic 与 type 一致、单张 ≤8 MiB；跳转逐跳校验。公开 `/api/official/feed` 只暴露本机 `/api/official/media/<media_id>`，不暴露 CDN 原始 URL。
 - **设置页**：五个分组 = 启动与游戏 / 窗口与托盘 / 官方内容 / 设备与诊断 / 更新与关于；原 `desktopSettings` 等 ID 复用，关闭行为与开机自启移到「窗口与托盘」，路径/ExM 在「启动与游戏」，`devicePanel`/`#logs` 在「设备与诊断」，`updateBanner`/`updatePanel` 移入「更新与关于」（不再全宽横幅）。账号/任务/每日调度与 `#dailyTasks`（今日任务）在「签到」页；便笺仍在 `#viewPanelNote`，`#noteRefreshBtn` 在便笺页工具条；兑换页结构保留。
 - **更新提示**：标题栏只保留下载图标 + 琥珀点（`#updateBadgeBtn`），无文字胶囊；点击进入设置「更新与关于」。活动记录抽屉（侧栏底部）显示最近 50 行 `/api/status` 日志，可复制；完整日志在设置「设备与诊断」。
-- **测试与验证**：`tests/test_official_content.py`（41 项）覆盖官方内容后端；`tests/` 全量 598 项通过（2026-12-25 QA，含启动策略/GFU 测试）；浏览器 QA 54/54 通过（云控本轮另做专项复验），截图/脚本位于仓库外 `work/ui-refactor/qa/`。
+- **测试与验证**：`tests/test_official_content.py`（41 项）覆盖官方内容后端；`tests/` 全量 635 项通过（2026-12-25 QA，含启动策略/GFU、下载取消与隐藏控制台测试）；浏览器 QA 54/54 通过（云控本轮另做专项复验），截图/脚本位于仓库外 `work/ui-refactor/qa/`。
 
 ## 1. 它是什么
 
@@ -60,6 +60,14 @@ MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立
 - **云控通知**：强制通知改为「插件降级提醒」，恢复通知改为「插件已恢复兼容」，大标题改为警告琥珀色，副标题改为白色；移除通知弹窗左下角说明及「仍使用 Ex_M（我已知晓风险）」按钮（设置页云控状态中的手动例外入口保留）。恢复通知只对真正经历过 `force_gfu` 的客户端显示，新装或未经历降级直接升级的客户端首次运行不再弹出。
 - **首页**：官方速递点击切换箭头后自动轮播恢复；首页刷新便笺时若需要人工验证，可直接在首页弹出验证窗口；更新入口仅在首页常驻并与背景图图标左右互换，检测到更新时显示小横幅；未登录 HUD 在启动准备阶段保持紧凑胶囊，点击「稍后设置」后切换为与已登录一致的完整 HUD（资源值为占位 `—`）。
 - **更新**：安装版可从 12252 一键更新到 12253（下载安装包与 `SHA256SUMS.txt` 并校验）；12240 及更早版本需手动安装一次。
+
+### 1.4 12260 变更要点
+
+- **取消下载**：安装版一键更新在「正在下载更新包」进度卡片内提供「取消下载」。取消会关闭下载连接、停止下载并清理系统临时目录中的部分安装包与校验文件；状态从「正在取消下载」变为已取消，不显示为更新失败，可重新点击「一键更新」再次下载。仅下载阶段可取消；进入校验、安装阶段后取消请求会被拒绝，安装流程继续。
+- **进度百分比强调色**：下载进度卡片右侧的百分比文字改用当前主题强调色（默认蜜金），随主题切换；进度条与下载状态文案不变。
+- **Ex_M 隐藏控制台与原生启动信息**：点击「启动【数据删除】」时 Ex_M 不再弹出黑色控制台窗口；其 stdout/stderr 由隐藏启动捕获，并在桌面界面打开「Ex_M 启动信息」弹窗，行式展示游戏目录、游戏路径、当前目录及加载状态。若重定向没有捕获到可用文字，会展示由已知游戏路径与工作目录生成的同内容回退行，并在检测到游戏进程启动后补全「加载完成」。仍可能出现 Windows 管理员授权提示（UAC）；GFU 启动方式不变。
+- **新用户默认路径**：发布包不再预置构建机的游戏路径；构建时清空 `dist/MoMoLauncher/ex_m/Release/config` 的 `gamepath`，新用户首次启动需在设置中填写自己的【数据删除】游戏路径。
+- **更新**：安装版可从 12253 一键更新到 12260（下载安装包与 `SHA256SUMS.txt` 并校验）；12240 及更早版本需手动安装一次。
 
 ## 2. 运行模式与入口
 
@@ -193,7 +201,7 @@ main.py
 - **Ex_M 启动选项**（`#desktopExmOptions`）：`#desktopExmFps` 帧率上限 `fpsvalue`（界面校验 1–1000 的整数，建议按显示器刷新率填写 60/120/144/240；具体生效范围以随包 Ex_M 版本为准）、`#desktopExmNdither` 去除虚化 `ndither`（1 = 完全去除虚化，0 = 保留默认虚化）、`#desktopExmHideuid` 隐藏 UID `hideuid`（1 = 隐藏 UID，0 = 显示）。保存时写入 Ex_M 的 `Release/config`，下次通过「启动【数据删除】」启动时生效。`exm_config_available=false`（未找到 `Release/config` 或 Ex_M）时整组禁用；配置存在但某个键缺失或值非法时，该字段显示为空/未勾选，仍可按项填写保存。详见 §4.2 与 §5；
 - **状态与操作**：显示 Ex_M 是否可用、保存/重新读取按钮；`local=false` 时输入禁用并提示仅本机可修改（服务只接受回环请求，详见 §4.6）；错误直接显示 API 返回的信息。
 
-首页右下 CTA（`#launchGameBtn`，`#launchGameLabel`）的状态：`local=false` 禁用并显示「仅本机可启动」；`exm_available=false` →「检查启动环境」；`game_path_valid=false` →「设置【数据删除】路径」；后两者点击进入设置「启动与游戏」；就绪显示「启动【数据删除】」，启动中显示「启动中…」。点击后 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后按 `desktop.post_launch_behavior` 调用桌面壳 JS API `minimize_window()`（最小化到任务栏/系统托盘）或保持窗口显示（不改关闭行为、不停止调度；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试普通 `Popen`，遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")`，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
+首页右下 CTA（`#launchGameBtn`，`#launchGameLabel`）的状态：`local=false` 禁用并显示「仅本机可启动」；`exm_available=false` →「检查启动环境」；`game_path_valid=false` →「设置【数据删除】路径」；后两者点击进入设置「启动与游戏」；就绪显示「启动【数据删除】」，启动中显示「启动中…」。点击后 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」；Ex_M 成功启动后会打开「Ex_M 启动信息」原生弹窗，轮询 `GET /api/desktop/launch-info` 显示捕获到的启动输出。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后按 `desktop.post_launch_behavior` 调用桌面壳 JS API `minimize_window()`（最小化到任务栏/系统托盘）或保持窗口显示（不改关闭行为、不停止调度；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试 `Popen`（隐藏控制台并重定向输出）；遇到 `WinError 740` 时回退到以 `runas` 启动隐藏的 `cmd.exe` 重定向同一个输出文件，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
 
 ### 4.1 `GET /api/desktop/info`
 
@@ -266,7 +274,19 @@ main.py
 {"ok": true, "started": true, "message": "正在启动【数据删除】…"}   // 需要 UAC 时 message 为「正在启动【数据删除】（请在 Windows 管理员授权提示中允许）…」
 ```
 
-处理顺序：解析 Ex_M Release 目录（§5）→ 检查 `loader.release.exe` 存在 → 读取有效游戏路径（`config.desktop.game_path` 优先，否则 Ex_M 的 `gamepath`）并确认文件存在 → 以独立进程启动 `loader.release.exe`（工作目录 `ex_m/Release`，无参数，`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`，不等待、不捕获输出）。Ex_M 缺失或游戏路径未设置/无效时返回 400 并提示先在「桌面设置」设置；启动失败为 400/500 + `{"error":"..."}`。应用不会等待或控制游戏进程；UAC 取消/授权失败时前端不会开始轮询。
+处理顺序：解析 Ex_M Release 目录（§5）→ 检查 `loader.release.exe` 存在 → 读取有效游戏路径（`config.desktop.game_path` 优先，否则 Ex_M 的 `gamepath`）并确认文件存在 → 启动 `loader.release.exe`（工作目录 `ex_m/Release`，无参数，不等待、不向它传游戏路径或启动选项参数）。Ex_M 缺失或游戏路径未设置/无效时返回 400 并提示先在「桌面设置」设置；启动失败为 400/500 + `{"error":"..."}`。应用不会等待或控制游戏进程；UAC 取消/授权失败时前端不会开始轮询。
+
+Ex_M 以**隐藏控制台**启动并捕获输出：后端使用 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` 把 stdout/stderr 重定向到一次性 `MoMoLauncher-launch-*/launch.log`；遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")` 启动隐藏的 `cmd.exe`，在同一工作目录重定向同一个日志（仍由 Windows 弹 UAC）。GFU 仍走不捕获输出的 GUI 启动方式。
+
+`GET /api/desktop/launch-info`（仅本机回环）返回最近一次 Ex_M 启动输出的快照：
+
+```json
+{"launch": {"backend": "exh", "state": "running", "lines": ["游戏目录：E:\\...\\【数据删除】", "游戏路径：E:\\...\\【数据删除】\\【数据删除】.exe", "当前目录：C:\\...\\ex_m\\Release", "加载中..."]}}
+```
+
+`state` 为 `idle`（未启动 Ex_M）/`waiting`（尚无展示内容）/`running`（有展示内容但未见「加载完成」）/`ready`（内容含「加载完成」）。输出文件容错解码 UTF-8、GBK/本地代码页，去除 ANSI 控制序列，最多展示 64 KiB、24 行、每行 512 字符；临时目录在下次启动 Ex_M 或 `WebApp.stop()` 时清理。
+
+实际排查发现，部分 Ex_M 启动时 stdout 重定向文件为空，不能把控制台窗口内容作为唯一数据源：只要重定向未读到任何行，后端就用当前有效游戏路径与 loader 工作目录生成同样格式的回退行（`游戏目录：…`、`游戏路径：…`、`当前目录：…`、`加载中...`），避免弹窗一直停在「正在等待」。页面继续检测游戏进程；检测到进程后，前端把「加载完成」补到现有行末尾并停止本轮轮询。若之后捕获到真实输出，后端快照始终优先真实输出。前端在 Ex_M 启动成功后打开原生「Ex_M 启动信息」弹窗，用键值行显示内容，单次轮询持续最多 20 秒，可随时关闭。
 
 ### 4.4 `GET /api/desktop/game-status`
 
@@ -318,7 +338,7 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 读取时每个键取第一条匹配行；键缺失或值非法时该字段为 `null`，界面显示为空/未勾选，用户仍可按项填写保存。写入只改提交的键：已有键替换第一次出现的位置并折叠后续重复行，缺失键追加到末尾，保留其它行、注释与 CRLF/LF 换行风格；文件不存在时不会创建，API 返回 400。`Release/config` 不存在时 `exm_config_available=false`、`exm_options=null`，界面整组禁用并提示。保存后**下次通过「启动【数据删除】」启动时生效**：Ex_M 在启动时读取自身 `config`；正在运行的游戏不会被热改，保存设置也不会重启游戏。界面只提交实际改动的字段，缺失或非法的旧值不会阻止保存其它项；`config.yaml` 不保存 `exm_options`。上述三项只是写入 Ex_M `config` 的键；它们是否被采用、采用范围和兼容性取决于随包 Ex_M 的版本，本项目不修改或更新 Ex_M。
 
-**启动参数**：等价于在 `ex_m/Release` 目录直接运行 `loader.release.exe`（无参数、独立进程）；应用不向它传游戏路径或启动选项参数，路径与 `fpsvalue`/`ndither`/`hideuid` 都由 Ex_M 读取自身 `config` 决定。
+**启动参数**：等价于在 `ex_m/Release` 目录直接运行 `loader.release.exe`（无参数、独立进程，控制台窗口隐藏）；应用不向它传游戏路径或启动选项参数，路径与 `fpsvalue`/`ndither`/`hideuid` 都由 Ex_M 读取自身 `config` 决定。
 
 ### 5.1 GFU 备用启动后端与云控策略
 
@@ -329,10 +349,10 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 ## 6. 更新机制（Release 检查 + 安装版一键更新）
 
 - 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`；Atom 不提供资产列表，但按本项目固定的 `v<版本>`/`MoMoLauncher-Setup-<版本>.exe`/`SHA256SUMS.txt` 命名约定补出同一 Release 的下载与校验地址，因此限流时仍可一键更新（实际资产缺失时下载失败并转手动下载）。
-- 版本取 `momolauncher.__version__`（当前 `12253`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12242`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
+- 版本取 `momolauncher.__version__`（当前 `12260`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12242`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
 - `GET /api/update/status` 返回 `local`、`status`、`message`、`last_error`、`next_check_at`、`config`、`check`（含 `has_update/current/latest/release_name/published_at/html_url/release_url/download_url/checksum_url/notes/published`）、`install_supported` 与 `install`（`status/latest/progress/downloaded/total/message/error`，字节单位）。`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 仍是只读的手动下载指引。
 - **安装版一键更新**（`install_supported=true` 当且仅当冻结版且 exe 目录有 `unins000.exe`；源码/非安装版为 false）：前端仅在 `has_update && install_supported && download_url` 为 `.exe 且 checksum_url 非空时显示「一键更新到 v…」，并保留「前往下载」。
-  1. `POST /api/update/install`（body `{}`，**仅本机回环可调用**）读取最近一次 `check`，立即返回 `{ok:true,...install}` 并后台执行；已有更新进行中返回 409，无新版本/非安装版/缺校验/地址不合法返回 400；`GET /api/update/install-status` 供约 700ms 轮询。
+  1. `POST /api/update/install`（body `{}`，**仅本机回环可调用**）读取最近一次 `check`，立即返回 `{ok:true,...install}` 并后台执行；已有更新进行中返回 409，无新版本/非安装版/缺校验/地址不合法返回 400；`GET /api/update/install-status` 供约 700ms 轮询。下载阶段可调用 `POST /api/update/install/cancel` 取消：状态先为 `cancelling`，后台线程关闭当前下载响应并清理临时目录后变为 `cancelled`；`cancelled` 不是错误，可再次启动。校验/安装/重启阶段或空闲时返回 409。
   2. 只允许 `https://github.com` 及 GitHub 资产重定向域名（`objects.githubusercontent.com`、`release-assets.githubusercontent.com`、`github-releases.githubusercontent.com`）；先下载 `SHA256SUMS.txt`，再流式下载 `MoMoLauncher-Setup-<版本>.exe`（≤300MB），要求文件名校验值存在且 SHA-256 完全匹配；任一步失败都不执行安装包。
   3. 校验通过后，在系统临时目录生成 `run_update.ps1`（含安装包、日志、当前安装目录与 exe 路径的固定值），用 `System.Diagnostics.ProcessStartInfo` + `UseShellExecute=false` 在安装包退出后直接启动 Inno 安装器（避免未签名安装包的「打开文件 - 安全警告」弹窗卡住），参数为 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="<当前 exe 目录>" /LOG="<临时日志>"`，等待最长 5 分钟。
   4. 辅助脚本等待 2 秒让主程序退出；安装完成后启动 `<当前 exe 目录>\MoMoLauncher.exe` 并清理临时目录；失败时写 `install.log`、弹窗提示手动下载，并尽量启动旧版。桌面壳通过 `WebApp.quit_callback = DesktopApp._quit_for_update` 正常销毁窗口并退出（不走“关闭=最小化”）；回调不可用时更新器以 `os._exit(0)` 兜底结束本地服务进程。
@@ -364,10 +384,10 @@ uv run python packaging/build_windows.py --skip-exe
 流程：
 
 1. PyInstaller `--onedir --windowed --name MoMoLauncher`（`--clean --noconfirm`），打包 `main.py`、`momolauncher/webui`、`assets`，带 `assets/momo.ico`、`packaging/version_info.txt`，隐藏导入 `webview.platforms.winforms`、`webview.platforms.edgechromium`、`pystray._win32`，并收集 `webview.platforms` 子模块；产物在 `dist/MoMoLauncher/`（入口 `MoMoLauncher.exe`）。
-2. 将本地 `ex_m/Release` 复制到 `dist/MoMoLauncher/ex_m/Release`（缺失会报错退出）。
+2. 将本地 `ex_m/Release` 复制到 `dist/MoMoLauncher/ex_m/Release`（缺失会报错退出），并清空发布副本 `config` 中的 `gamepath`，避免把构建机的游戏路径带入新用户安装包。
 3. 编译 `installer/MoMoLauncher.iss`，生成 `release/MoMoLauncher-Setup-<version>.exe`，并写 `release/SHA256SUMS.txt`（对 `release/*.exe` 逐个计算 SHA-256）。
 
-构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12252.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
+构建产物：`dist/MoMoLauncher/`（onedir 目录）、`release/MoMoLauncher-Setup-12260.exe`、`release/SHA256SUMS.txt`。`dist/`、`build/`、`release/`、`ex_m/`、`installer/output/` 都被 `.gitignore` 忽略。
 
 ### 7.3 Inno Setup 安装包
 
@@ -382,10 +402,10 @@ uv run python packaging/build_windows.py --skip-exe
 
 ### 7.4 发布流程（当前为手动）
 
-1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12253`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
+1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12260`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
 2. 运行测试（§7.1）并清理/确认不提交 `ex_m/`、`config.yaml`、`data/`、`logs/`、`release/` 等；
 3. 执行 `uv run python packaging/build_windows.py`，核对 `release/MoMoLauncher-Setup-<version>.exe` 与 `release/SHA256SUMS.txt`；
-4. 提交版本改动，创建并推送 tag（例如 `v12253`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
+4. 提交版本改动，创建并推送 tag（例如 `v12260`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
 5. 应用内更新检查读取 `/releases/latest`；发布后打开「版本更新」面板或运行 `update --check` 验证。安装版从 `12241` 起可在面板点「一键更新」；首个 `12240 → 12241` 需手动覆盖安装；
 6. 发布前运行 `privacy_guard.py --release`；上传后核对公开资产只含安装包与 `SHA256SUMS.txt`、哈希一致。旧的 Docker/GHCR/GitHub Actions 部署与自更新不参与本桌面版的发布链路。
 

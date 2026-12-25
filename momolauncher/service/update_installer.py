@@ -38,7 +38,7 @@ TRUSTED_UPDATE_HOSTS = {
 MAX_INSTALLER_BYTES = 300 * 1024 * 1024
 MAX_CHECKSUM_BYTES = 256 * 1024
 _CHUNK_SIZE = 256 * 1024
-_ACTIVE_STATUSES = {"downloading", "verifying", "installing", "restarting"}
+_ACTIVE_STATUSES = {"downloading", "cancelling", "verifying", "installing", "restarting"}
 
 
 class UpdateInstallError(RuntimeError):
@@ -47,6 +47,14 @@ class UpdateInstallError(RuntimeError):
 
 class UpdateInstallBusy(UpdateInstallError):
     """已有更新流程正在进行。"""
+
+
+class UpdateInstallNotCancellable(UpdateInstallError):
+    """当前不在可取消的下载阶段。"""
+
+
+class _UpdateCancelled(Exception):
+    """后台下载收到取消请求；只用于线程内部流转。"""
 
 
 def default_installer() -> "UpdateInstaller":
@@ -197,6 +205,8 @@ class UpdateInstaller:
         self.supported = bool(installed)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
+        self._cancel_event = threading.Event()
+        self._active_response: Any | None = None
         self._state: dict[str, Any] = self._idle_state()
 
     @staticmethod
@@ -229,6 +239,29 @@ class UpdateInstaller:
             self._log(str(message))
         except Exception:
             pass
+
+    def _raise_if_cancelled(self) -> None:
+        if self._cancel_event.is_set():
+            raise _UpdateCancelled()
+
+    def _attach_response(self, response: Any) -> None:
+        """登记正在读取的响应；取消线程可据此关闭连接、唤醒阻塞的读取。"""
+        with self._lock:
+            if self._cancel_event.is_set() or self._state.get("status") != "downloading":
+                raise _UpdateCancelled()
+            self._active_response = response
+
+    def _detach_response(self, response: Any) -> None:
+        with self._lock:
+            if self._active_response is response:
+                self._active_response = None
+
+    def _advance_downloading(self, status: str, **changes: Any) -> None:
+        """原子地修改下载阶段状态；取消请求一旦落定，后台线程不得再推进安装。"""
+        with self._lock:
+            if self._cancel_event.is_set():
+                raise _UpdateCancelled()
+            self._state.update({"status": status, **changes})
 
     # ---- 启动 -------------------------------------------------------------
     def start(self, check: Mapping[str, Any]) -> dict[str, Any]:
@@ -269,6 +302,8 @@ class UpdateInstaller:
                 raise UpdateInstallError("Release 安装包文件名不符合预期，已取消一键更新")
 
             self._state = self._idle_state()
+            self._cancel_event = threading.Event()
+            self._active_response = None
             self._state.update(
                 {
                     "status": "downloading",
@@ -293,6 +328,31 @@ class UpdateInstaller:
             self._thread.start()
             return dict(self._state)
 
+    def cancel(self) -> dict[str, Any]:
+        """取消正在下载（含获取校验信息）的更新；校验/安装阶段不再允许取消。
+
+        状态先进入 ``cancelling``，后台读取线程退出并清理临时目录后再变为 ``cancelled``。
+        重复调用幂等，取消成功后返回当前状态快照。
+        """
+        with self._lock:
+            status = str(self._state.get("status") or "idle")
+            if status in {"cancelling", "cancelled"}:
+                return dict(self._state)
+            if status != "downloading":
+                if status in {"verifying", "installing", "restarting"}:
+                    raise UpdateInstallNotCancellable("更新包已下载完成，无法取消下载")
+                raise UpdateInstallNotCancellable("当前没有正在下载的更新包")
+            self._cancel_event.set()
+            self._state.update({"status": "cancelling", "message": "正在取消下载…", "error": ""})
+            response = self._active_response
+            self._active_response = None
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+        return self.status()
+
     # ---- 工作线程 ---------------------------------------------------------
     def _worker(self, check: Mapping[str, Any]) -> None:
         workdir: Path | None = None
@@ -303,15 +363,21 @@ class UpdateInstaller:
             else:
                 workdir = _make_update_tempdir()
             installer = self._download_and_verify(check, workdir)
-            self._log_line(f"更新包 v{check['latest']} 下载并通过 SHA-256 校验，准备静默安装")
-            self._set_state(
-                status="installing",
+            self._advance_downloading(
+                "installing",
                 progress=100,
                 message="正在安装更新，应用即将退出并重启…",
             )
+            self._log_line(f"更新包 v{check['latest']} 下载并通过 SHA-256 校验，准备静默安装")
             self._launch_helper(installer, workdir)
             self._set_state(status="restarting", message="正在安装更新，应用即将退出并重启…")
             self._request_quit()
+        except _UpdateCancelled:
+            with self._lock:
+                self._state.update({"status": "cancelled", "message": "已取消下载更新包", "error": ""})
+            self._log_line("已取消下载更新包")
+            if workdir is not None:
+                shutil.rmtree(workdir, ignore_errors=True)
         except Exception as exc:
             message = str(exc) or "一键更新失败，请稍后重试或前往下载页手动更新"
             with self._lock:
@@ -339,14 +405,16 @@ class UpdateInstaller:
 
     def _download_and_verify(self, check: Mapping[str, Any], workdir: Path) -> Path:
         """下载 SHA256SUMS.txt 与安装包，校验文件名和 SHA-256；失败抛错。"""
+        self._raise_if_cancelled()
         filename = str(check["filename"])
-        self._set_state(status="downloading", message="正在获取校验信息…")
+        self._advance_downloading("downloading", message="正在获取校验信息…")
         checksum_text = self._fetch_checksum(str(check["checksum_url"]))
+        self._raise_if_cancelled()
         expected = parse_sha256sums(checksum_text, filename)
         dest = workdir / filename
-        self._set_state(status="downloading", message="正在下载更新包…", progress=0, downloaded=0, total=0)
+        self._advance_downloading("downloading", message="正在下载更新包…", progress=0, downloaded=0, total=0)
         digest = self._stream_download(str(check["download_url"]), dest, self._on_progress)
-        self._set_state(status="verifying", message="正在校验更新包 SHA-256…")
+        self._advance_downloading("verifying", message="正在校验更新包 SHA-256…")
         if not hmac.compare_digest(digest.lower(), expected.lower()):
             raise UpdateInstallError("更新包 SHA-256 校验失败，已取消安装；请重试或前往下载页手动更新")
         if not dest.is_file() or dest.stat().st_size < 1024 * 1024:
@@ -367,24 +435,35 @@ class UpdateInstaller:
                 timeout=httpx.Timeout(30.0, connect=10.0),
                 headers={"User-Agent": "MoMoLauncher-Updater"},
             ) as response:
-                self._check_final_url(response, "校验文件")
-                response.raise_for_status()
-                chunks: list[bytes] = []
-                total = 0
-                for chunk in response.iter_bytes(65536):
-                    total += len(chunk)
-                    if total > MAX_CHECKSUM_BYTES:
-                        raise UpdateInstallError("校验文件过大，已取消一键更新")
-                    chunks.append(chunk)
-                return b"".join(chunks).decode("utf-8", errors="replace")
+                self._attach_response(response)
+                try:
+                    self._check_final_url(response, "校验文件")
+                    response.raise_for_status()
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in response.iter_bytes(65536):
+                        self._raise_if_cancelled()
+                        total += len(chunk)
+                        if total > MAX_CHECKSUM_BYTES:
+                            raise UpdateInstallError("校验文件过大，已取消一键更新")
+                        chunks.append(chunk)
+                    self._raise_if_cancelled()
+                    return b"".join(chunks).decode("utf-8", errors="replace")
+                finally:
+                    self._detach_response(response)
+        except _UpdateCancelled:
+            raise
         except UpdateInstallError:
+            self._raise_if_cancelled()
             raise
         except Exception as exc:
+            self._raise_if_cancelled()
             raise UpdateInstallError(f"无法下载校验文件：{exc}") from exc
 
     def _stream_download(self, url: str, dest: Path, on_progress: Callable[[int, int], None]) -> str:
         hasher = hashlib.sha256()
         downloaded = 0
+        self._raise_if_cancelled()
         try:
             with httpx.stream(
                 "GET",
@@ -393,30 +472,40 @@ class UpdateInstaller:
                 timeout=httpx.Timeout(120.0, connect=15.0),
                 headers={"User-Agent": "MoMoLauncher-Updater"},
             ) as response:
-                self._check_final_url(response, "安装包")
-                response.raise_for_status()
+                self._attach_response(response)
                 try:
-                    total = int(response.headers.get("content-length") or 0)
-                except (TypeError, ValueError):
-                    total = 0
-                if total > MAX_INSTALLER_BYTES:
-                    raise UpdateInstallError("更新包异常过大，已取消一键更新")
-                with dest.open("wb") as handle:
-                    for chunk in response.iter_bytes(_CHUNK_SIZE):
-                        if not chunk:
-                            continue
-                        downloaded += len(chunk)
-                        if downloaded > MAX_INSTALLER_BYTES:
-                            raise UpdateInstallError("更新包超过大小上限，已取消一键更新")
-                        handle.write(chunk)
-                        hasher.update(chunk)
-                        on_progress(downloaded, total)
-                if total > 0 and downloaded != total:
-                    raise UpdateInstallError("更新包下载不完整，请重试")
+                    self._check_final_url(response, "安装包")
+                    response.raise_for_status()
+                    try:
+                        total = int(response.headers.get("content-length") or 0)
+                    except (TypeError, ValueError):
+                        total = 0
+                    if total > MAX_INSTALLER_BYTES:
+                        raise UpdateInstallError("更新包异常过大，已取消一键更新")
+                    with dest.open("wb") as handle:
+                        for chunk in response.iter_bytes(_CHUNK_SIZE):
+                            self._raise_if_cancelled()
+                            if not chunk:
+                                continue
+                            downloaded += len(chunk)
+                            if downloaded > MAX_INSTALLER_BYTES:
+                                raise UpdateInstallError("更新包超过大小上限，已取消一键更新")
+                            handle.write(chunk)
+                            hasher.update(chunk)
+                            on_progress(downloaded, total)
+                    self._raise_if_cancelled()
+                    if total > 0 and downloaded != total:
+                        raise UpdateInstallError("更新包下载不完整，请重试")
+                finally:
+                    self._detach_response(response)
             return hasher.hexdigest()
+        except _UpdateCancelled:
+            raise
         except UpdateInstallError:
+            self._raise_if_cancelled()
             raise
         except Exception as exc:
+            self._raise_if_cancelled()
             raise UpdateInstallError(f"下载更新包失败：{exc}") from exc
 
     # ---- 辅助脚本 / 退出 --------------------------------------------------

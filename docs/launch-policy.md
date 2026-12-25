@@ -70,8 +70,8 @@ payload 示例：
   "issued_at": "2026-12-25T20:00:00Z",
   "rules": [
     {
-      "id": "restore-12254-1",
-      "match": { "min_app_version": "12254" },
+      "id": "restore-12260-1",
+      "match": { "min_app_version": "12260" },
       "action": "restore_exm",
       "reason": "新版 Ex_M 已适配",
       "notice": "新版 Ex_M 已适配当前游戏，已切回 Ex_M。"
@@ -158,7 +158,7 @@ POLICY_OPERATION=bootstrap_normal CONTROL_SIGNING_KEY=<secret> \
    secret `CONTROL_SIGNING_KEY`（不要提交私钥）。
 2. 创建 `control` 分支并放入签名后的初始 `launch-policy.json`（revision 1、rules []）。
 3. 配置分支保护与 workflow 写入权限；确认 Actions 页面可运行 `Publish launch policy`。
-4. 发布包含 GFU + 云控的新版本（能力基线为 12252；当前 12253 已包含）。旧于基线的
+4. 发布包含 GFU + 云控的新版本（能力基线为 12252；当前 12260 已包含）。旧于基线的
    客户端不包含云控客户端，不能接收云控，也没有 GFU。
 
 ### 6.2 应急强制 GFU（force_gfu）
@@ -183,7 +183,7 @@ POLICY_OPERATION=bootstrap_normal CONTROL_SIGNING_KEY=<secret> \
 
 1. GitHub → Actions → **Publish launch policy** → Run workflow：
    - `operation` = `restore_exm`
-   - `release_version` = 刚发布的新版本号（如 `12254`，必须与 Release tag `v<version>` 一致）
+   - `release_version` = 刚发布的新版本号（如 `12260`，必须与 Release tag `v<version>` 一致）
    - `reason` = 例：`新版 Ex_M 已适配`
    - `notice` = 选填；留空使用默认“已切回 Ex_M”
 2. workflow 先通过 GitHub API 验证该版本 Release 已公开且含
@@ -203,4 +203,4 @@ POLICY_OPERATION=bootstrap_normal CONTROL_SIGNING_KEY=<secret> \
   待补丁版发布后再运行 `restore_exm`。
 - 策略不自动过期；离线继续使用上次有效策略；恢复必须由维护者发布新 revision。
 - 私钥丢失/泄露：使用离线备份或发布新公钥的新客户端版本完成轮换；旧客户端只认旧公钥。
-- 当前最新版本为 12253；首个随包 GFU + 云控的能力基线版本为 12252。
+- 当前最新版本为 12260；首个随包 GFU + 云控的能力基线版本为 12252。

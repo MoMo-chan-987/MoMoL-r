@@ -7,6 +7,8 @@ import hashlib
 import pathlib
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +16,7 @@ from momolauncher.service import update_installer as ui
 from momolauncher.service.update_installer import (
     UpdateInstallBusy,
     UpdateInstallError,
+    UpdateInstallNotCancellable,
     UpdateInstaller,
     build_update_helper_script,
     installer_filename_from_url,
@@ -60,6 +63,30 @@ class FakeResponse:
         step = size or self._chunk
         for i in range(0, len(self._body), step):
             yield self._body[i : i + step]
+
+
+class BlockingDownloadResponse(FakeResponse):
+    """模拟连接仍在读取：取消时应由 close() 唤醒阻塞的读取。"""
+
+    def __init__(self, body: bytes, **kwargs):
+        super().__init__(body, **kwargs)
+        self.closed = threading.Event()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+        return False
+
+    def close(self):
+        self.closed.set()
+
+    def iter_bytes(self, size=None):
+        yield self._body[: min(len(self._body), 64 * 1024)]
+        if not self.closed.wait(timeout=5):
+            raise AssertionError("test stream was not closed")
+        raise RuntimeError("response closed")
 
 
 class ShaAndUrlTests(unittest.TestCase):
@@ -264,6 +291,132 @@ class UpdateInstallerStartTests(unittest.TestCase):
             self.assertIn("/VERYSILENT", text)
             self.assertIn(str(root), text)
             self.assertEqual(captured["kwargs"]["stdin"], __import__("subprocess").DEVNULL)
+
+
+class UpdateInstallerCancelTests(unittest.TestCase):
+    def _installer(self, root: pathlib.Path, calls: list[str] | None = None) -> UpdateInstaller:
+        exe = root / "MoMoLauncher.exe"
+        exe.write_bytes(b"MZ fake")
+        calls = calls if calls is not None else []
+
+        def fake_popen(*args, **kwargs):
+            calls.append("popen")
+            return object()
+
+        return UpdateInstaller(
+            exe_path=exe,
+            app_dir=root,
+            installed=True,
+            log=lambda message: calls.append(("log", message)),
+            popen=fake_popen,
+            quit_callback=lambda: calls.append("quit"),
+            work_root=root / "update-work",
+        )
+
+    def test_cancel_during_download_closes_stream_cleans_temp_and_allows_retry(self):
+        payload = b"MZ" + b"x" * (1024 * 1024 + 100)
+        digest = hashlib.sha256(payload).hexdigest()
+        sums = f"{digest}  MoMoLauncher-Setup-12243.exe\n".encode()
+        blocking_used = threading.Event()
+        calls: list = []
+
+        def stream(method, url, **kwargs):
+            if url == GOOD_SUM:
+                return FakeResponse(sums, url=GOOD_SUM)
+            if not blocking_used.is_set():
+                blocking_used.set()
+                return BlockingDownloadResponse(payload, url=GOOD_DL)
+            return FakeResponse(payload, url=GOOD_DL)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            inst = self._installer(root, calls)
+            with patch.object(ui.httpx, "stream", side_effect=stream):
+                inst.start(fake_check())
+                deadline = time.monotonic() + 5
+                snapshot = inst.status()
+                while time.monotonic() < deadline and snapshot["progress"] == 0:
+                    time.sleep(0.01)
+                    snapshot = inst.status()
+                self.assertGreater(snapshot["progress"], 0, snapshot)
+
+                cancel_state = inst.cancel()
+                self.assertIn(cancel_state["status"], {"cancelling", "cancelled"})
+                self.assertEqual(cancel_state["error"], "")
+                final = wait_for_update_installer(inst, timeout=5)
+                self.assertEqual(final["status"], "cancelled")
+                self.assertEqual(final["message"], "已取消下载更新包")
+                self.assertEqual(final["error"], "")
+                self.assertFalse(inst.is_busy())
+                self.assertEqual([call for call in calls if call in {"popen", "quit"}], [])
+                self.assertEqual(list((root / "update-work").iterdir()), [])
+
+                # 取消是终态但不是错误：重复取消幂等，且可以重新开始下载。
+                self.assertEqual(inst.cancel()["status"], "cancelled")
+                self.assertEqual(inst.start(fake_check())["status"], "downloading")
+                final = wait_for_update_installer(inst, timeout=10)
+                self.assertEqual(final["status"], "restarting")
+                self.assertIn("popen", calls)
+                self.assertIn("quit", calls)
+
+    def test_cancel_is_rejected_after_download_phase_or_when_idle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = self._installer(pathlib.Path(tmp))
+            with self.assertRaises(UpdateInstallNotCancellable) as ctx:
+                inst.cancel()
+            self.assertIn("没有正在下载", str(ctx.exception))
+            for status in ("verifying", "installing", "restarting", "error"):
+                with self.subTest(status=status):
+                    inst._state.update({"status": status, "message": "test"})
+                    with self.assertRaises(UpdateInstallNotCancellable) as ctx:
+                        inst.cancel()
+                    expected = "已下载完成" if status in {"verifying", "installing", "restarting"} else "没有正在下载"
+                    self.assertIn(expected, str(ctx.exception))
+                    self.assertEqual(inst.status()["status"], status)
+
+    def test_cancel_after_download_phase_keeps_install_running(self):
+        gate = threading.Event()
+        entered = threading.Event()
+        calls: list = []
+
+        class GatedInstaller(UpdateInstaller):
+            def _download_and_verify(self, check, workdir):
+                entered.set()
+                self._advance_downloading("verifying", message="正在校验更新包 SHA-256…")
+                gate.wait(timeout=5)
+                target = workdir / check["filename"]
+                target.write_bytes(b"MZ" + b"x" * 2048)
+                return target
+
+            def _launch_helper(self, installer, workdir):
+                calls.append("helper")
+
+            def _request_quit(self):
+                calls.append("quit")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            exe = root / "MoMoLauncher.exe"
+            exe.write_bytes(b"MZ fake")
+            inst = GatedInstaller(
+                exe_path=exe,
+                app_dir=root,
+                installed=True,
+                log=lambda message: None,
+                work_root=root / "update-work",
+            )
+            inst.start(fake_check())
+            self.assertTrue(entered.wait(timeout=5))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and inst.status()["status"] != "verifying":
+                time.sleep(0.01)
+            self.assertEqual(inst.status()["status"], "verifying")
+            with self.assertRaises(UpdateInstallNotCancellable):
+                inst.cancel()  # 已进入校验：取消请求被拒绝，不打断后续安装。
+            gate.set()
+            final = wait_for_update_installer(inst, timeout=5)
+            self.assertEqual(final["status"], "restarting")
+            self.assertEqual(calls, ["helper", "quit"])
 
 
 class DownloadAndVerifyTests(unittest.TestCase):

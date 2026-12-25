@@ -8,7 +8,11 @@ from types import SimpleNamespace
 
 from momolauncher import __version__
 from momolauncher.desktop.app import DesktopApp
-from momolauncher.service.update_installer import UpdateInstallBusy, UpdateInstallError
+from momolauncher.service.update_installer import (
+    UpdateInstallBusy,
+    UpdateInstallError,
+    UpdateInstallNotCancellable,
+)
 from tests.test_desktop_backend import _AppCase
 
 CHECK = {
@@ -24,6 +28,8 @@ class FakeInstaller:
     def __init__(self):
         self.supported = True
         self.start_error: Exception | None = None
+        self.cancel_error: Exception | None = None
+        self.cancel_calls = 0
         self.started_with = None
         self.state = {
             "status": "idle",
@@ -48,6 +54,14 @@ class FakeInstaller:
         return dict(self.state)
 
     def status(self):
+        return dict(self.state)
+
+    def cancel(self):
+        self.cancel_calls += 1
+        if self.cancel_error is not None:
+            raise self.cancel_error
+        if self.state["status"] == "downloading":
+            self.state = {**self.state, "status": "cancelling", "message": "正在取消下载…"}
         return dict(self.state)
 
 
@@ -124,6 +138,37 @@ class UpdateInstallHttpTests(_AppCase):
         fake.state = {**fake.state, "status": "error", "error": "校验失败", "message": "校验失败"}
         status, body = self.request("/api/update/install-status")
         self.assertEqual((status, body["status"], body["error"]), (200, "error", "校验失败"))
+
+    def test_cancel_download_returns_cancelling_and_status_then_cancelled(self):
+        fake = FakeInstaller()
+        self.app.update_installer = fake
+        self.start_server()
+        fake.state = {
+            **fake.state,
+            "status": "downloading",
+            "latest": "12243",
+            "progress": 42,
+            "message": "正在下载更新包… 42%",
+        }
+        status, body = self.request("/api/update/install/cancel", {})
+        self.assertEqual((status, body["ok"], body["status"]), (200, True, "cancelling"))
+        self.assertEqual(body["message"], "正在取消下载…")
+        self.assertEqual(fake.cancel_calls, 1)
+        fake.state = {**fake.state, "status": "cancelled", "message": "已取消下载更新包"}
+        status, body = self.request("/api/update/install-status")
+        self.assertEqual((status, body["status"], body["message"]), (200, "cancelled", "已取消下载更新包"))
+
+    def test_cancel_after_download_phase_returns_409(self):
+        fake = FakeInstaller()
+        self.app.update_installer = fake
+        self.start_server()
+        fake.state = {**fake.state, "status": "verifying", "latest": "12243"}
+        fake.cancel_error = UpdateInstallNotCancellable("更新包已下载完成，无法取消下载")
+        status, body = self.request("/api/update/install/cancel", {})
+        self.assertEqual(status, 409)
+        self.assertIn("无法取消", body["error"])
+        self.assertEqual(fake.cancel_calls, 1)
+        self.assertEqual(fake.state["status"], "verifying")
 
 
 class DesktopUpdateQuitTests(unittest.TestCase):

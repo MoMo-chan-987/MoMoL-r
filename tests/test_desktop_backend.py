@@ -118,6 +118,7 @@ class _AppCase(unittest.TestCase):
         self.addCleanup(self._log_patch.stop)
         # 只允许回环监听：本地 API / 桌面 WebView2 均走 127.0.0.1。
         self.app = WebApp(self.config_path, host="127.0.0.1", port=0)
+        self.addCleanup(self.app._clear_launch_capture)
 
     # ---- 临时 Ex_M / 假 exe -------------------------------------------
     def make_exm(self, config_text: str = EXM_CONFIG_WITH_PATH, name: str = "Release") -> pathlib.Path:
@@ -569,7 +570,7 @@ class DesktopInfoTests(_AppCase):
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12253")
+        self.assertEqual(info["version"], "12260")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -877,7 +878,7 @@ class LaunchGameTests(_AppCase):
         self.addCleanup(patcher.stop)
         return popen
 
-    def test_launch_uses_loader_cwd_and_detached_flags(self):
+    def test_launch_uses_loader_cwd_and_hidden_capture_flags(self):
         self._set_game_path(str(self.exe))
         popen = self._mock_popen()
         result = self.app.launch_game(local=True)
@@ -887,14 +888,21 @@ class LaunchGameTests(_AppCase):
         self.assertEqual(args[0], [str(self.release.resolve() / "loader.release.exe")])
         self.assertEqual(kwargs["cwd"], str(self.release.resolve()))
         self.assertIs(kwargs["close_fds"], True)
+        self.assertIs(kwargs["stderr"], subprocess.STDOUT)
+        self.assertTrue(str(getattr(kwargs["stdout"], "name", "")).endswith("launch.log"))
+        self.assertTrue(kwargs["stdout"].closed)
         if os.name == "nt":
             self.assertEqual(
                 kwargs["creationflags"],
-                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
             )
         # 不等待、不传参数、不把游戏路径当参数
         self.assertNotIn("wait", kwargs)
         self.assertTrue(any("已启动原神" in line for line in self.app.logs))
+        info = self.app.launch_info_status()["launch"]
+        self.assertEqual((info["backend"], info["state"]), ("exh", "running"))
+        self.assertTrue(any(str(self.exe) in line for line in info["lines"]))
+        self.assertTrue(any("加载中..." in line for line in info["lines"]))
 
     def test_launch_falls_back_to_exm_config_gamepath(self):
         # config.desktop.game_path 留空时，用 Ex_M config 里的 gamepath（这里指向真实存在的假 exe）
@@ -929,6 +937,7 @@ class LaunchGameTests(_AppCase):
             with self.assertRaisesRegex(ValueError, "启动原神失败"):
                 self.app.launch_game(local=True)
         self.assertTrue(any("启动原神失败" in line for line in self.app.logs))
+        self.assertEqual(self.app.launch_info_status()["launch"]["state"], "idle")
 
     def test_launch_non_local_is_forbidden_before_popen(self):
         self._set_game_path(str(self.exe))
@@ -1022,6 +1031,7 @@ class DesktopHttpTests(_AppCase):
             ("GET", "/api/device", None),
             ("GET", "/api/desktop/info", None),
             ("GET", "/api/desktop/game-status", None),
+            ("GET", "/api/desktop/launch-info", None),
             ("GET", "/api/official/feed", None),
             ("GET", "/api/official/media/0123456789abcdef", None),
             ("GET", "/api/update/status", None),
@@ -1040,6 +1050,7 @@ class DesktopHttpTests(_AppCase):
             ("POST", "/api/update/check", {}),
             ("POST", "/api/update/apply", {}),
             ("POST", "/api/update/install", {}),
+            ("POST", "/api/update/install/cancel", {}),
             ("POST", "/api/daily-note/verification/start", {"account": "测试账号A"}),
             ("POST", "/api/daily-note/verification/complete", {"id": "x"}),
             ("POST", "/api/task-verification/complete", {"id": "x"}),
@@ -1067,6 +1078,7 @@ class DesktopHttpTests(_AppCase):
             stack.enter_context(patch.object(desktoplib, "detect_game_processes", return_value=[]))
             stack.enter_context(patch.object(self.app, "update_apply", return_value={}))
             stack.enter_context(patch.object(self.app, "start_update_install", return_value={"ok": True}))
+            stack.enter_context(patch.object(self.app, "cancel_update_install", return_value={"ok": True}))
             stack.enter_context(patch.object(self.app, "start_login"))
             stack.enter_context(patch.object(self.app, "send_login_captcha", return_value={}))
             stack.enter_context(patch.object(self.app, "complete_login_captcha", return_value={}))

@@ -64,12 +64,18 @@ from ..tasks.shop_exchange import BJT, ShopExchange
 from .daily_status import DailyStatus, daily_status_path
 from .daily_note import query_daily_notes
 from .exchange_scheduler import ExchangeScheduler
+from .launch_feedback import LaunchCapture, build_exm_launch_lines, build_exm_redirect_parameters
 from .launch_policy import LaunchPolicyError, LaunchPolicyService
 from .official_content import OfficialContent
 from .runner import run_tasks
 from .scheduler import DailyScheduler
 from .task_verification import TaskVerificationBroker
-from .update_installer import UpdateInstallBusy, UpdateInstallError, UpdateInstaller
+from .update_installer import (
+    UpdateInstallBusy,
+    UpdateInstallError,
+    UpdateInstallNotCancellable,
+    UpdateInstaller,
+)
 
 WEB_ROOT = pathlib.Path(__file__).resolve().parents[1] / "webui"
 
@@ -171,6 +177,7 @@ class WebApp:
             log=lambda message: self.log(message, "update"),
             quit_callback=self._quit_for_update,
         )
+        self._launch_capture: LaunchCapture | None = None
         self._server: ThreadingHTTPServer | None = None
 
     def start(self) -> None:
@@ -263,6 +270,7 @@ class WebApp:
             self.official.close()
         except Exception:  # noqa: BLE001 - 退出清理失败不影响停止流程
             pass
+        self._clear_launch_capture()
 
     def log(self, message: str, component: str = "web") -> None:
         line = format_line(message, component)
@@ -769,20 +777,69 @@ class WebApp:
             raise LaunchPolicyError("通知数据必须是 JSON 对象")
         return self.launch_policy.ack_notice(str(payload.get("key") or ""))
 
-    def _start_detached(self, exe: pathlib.Path, cwd: pathlib.Path, backend: str) -> dict[str, Any]:
+    def _clear_launch_capture(self) -> None:
+        with self.lock:
+            capture = self._launch_capture
+            self._launch_capture = None
+        if capture is not None:
+            capture.cleanup()
+
+    def _new_launch_capture(self, fallback_lines: list[str] | None = None) -> LaunchCapture:
+        capture = LaunchCapture(backend="exh", fallback_lines=fallback_lines)
+        with self.lock:
+            previous = self._launch_capture
+            self._launch_capture = capture
+        if previous is not None:
+            previous.cleanup()
+        return capture
+
+    def launch_info_status(self) -> dict[str, Any]:
+        """``GET /api/desktop/launch-info``：最近一次 Ex_M 启动输出的应用内快照。"""
+        with self.lock:
+            capture = self._launch_capture
+        if capture is None:
+            return {"launch": {"backend": "", "state": "idle", "lines": []}}
+        return {"launch": capture.snapshot()}
+
+    def _start_detached(
+        self,
+        exe: pathlib.Path,
+        cwd: pathlib.Path,
+        backend: str,
+        *,
+        output_path: pathlib.Path | None = None,
+    ) -> dict[str, Any]:
         creationflags = 0
         if os.name == "nt":
-            creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+            if output_path is not None:
+                # 让 Ex_M 仍可调用控制台 API，但控制台没有可见窗口；stdout/stderr 重定向到日志。
+                creationflags = (
+                    getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    | subprocess.CREATE_NEW_PROCESS_GROUP
+                )
+            else:
+                creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
         try:
-            process = subprocess.Popen(
-                [str(exe)],
-                cwd=str(cwd),
-                close_fds=True,
-                creationflags=creationflags,
-            )
+            if output_path is not None:
+                with output_path.open("wb") as captured_output:
+                    process = subprocess.Popen(
+                        [str(exe)],
+                        cwd=str(cwd),
+                        close_fds=True,
+                        stdout=captured_output,
+                        stderr=subprocess.STDOUT,
+                        creationflags=creationflags,
+                    )
+            else:
+                process = subprocess.Popen(
+                    [str(exe)],
+                    cwd=str(cwd),
+                    close_fds=True,
+                    creationflags=creationflags,
+                )
         except OSError as exc:
-            # Ex_M loader / GFU manifest 都要求管理员权限。直接 CreateProcess 得到 WinError 740 时
-            # 回退到 ShellExecuteW("runas")；由 Windows 弹 UAC，用户取消则明确报错，不静默换后端。
+            # Ex_M loader 清单要求管理员权限。直接 CreateProcess 得到 WinError 740 时回退到
+            # ShellExecuteW("runas")；由 Windows 弹 UAC，用户取消则明确报错，不静默换后端。
             if os.name == "nt" and getattr(exc, "winerror", None) == 740:
                 try:
                     shell_execute = ctypes.windll.shell32.ShellExecuteW
@@ -795,14 +852,28 @@ class WebApp:
                         ctypes.c_int,
                     ]
                     shell_execute.restype = ctypes.c_void_p
+                    if output_path is not None:
+                        # 用已提升权限的隐藏 cmd 做输出重定向：ShellExecuteW 本身不能重定向标准流，
+                        # nShow=SW_HIDE 只隐藏窗口；Ex_M 在隐藏控制台里运行并写出实际输出。
+                        shell_file = os.environ.get("ComSpec") or str(
+                            pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows"))
+                            / "System32"
+                            / "cmd.exe"
+                        )
+                        shell_parameters = build_exm_redirect_parameters(exe, output_path)
+                        shell_show = 0
+                    else:
+                        shell_file = str(exe)
+                        shell_parameters = None
+                        shell_show = 1
                     result = int(
                         shell_execute(
                             None,
                             "runas",
-                            str(exe),
-                            None,
+                            shell_file,
+                            shell_parameters,
                             str(cwd),
-                            1,
+                            shell_show,
                         )
                         or 0
                     )
@@ -814,8 +885,10 @@ class WebApp:
                     raise ValueError(
                         "启动原神需要管理员授权，已取消或未获授权；请重试并在 Windows 的 UAC 提示中选择“是”"
                     ) from exc
+                capture_note = "隐藏控制台并捕获输出" if output_path is not None else "不等待进程退出"
                 self.log(
-                    f"已请求以管理员权限启动原神：运行 {exe.name}（backend={backend}，ShellExecuteW runas，工作目录 {cwd}）",
+                    f"已请求以管理员权限启动原神：运行 {exe.name}（backend={backend}，"
+                    f"ShellExecuteW runas，{capture_note}，工作目录 {cwd}）",
                     "desktop",
                 )
                 return {
@@ -833,7 +906,7 @@ class WebApp:
     def launch_game(self, *, local: bool = True) -> dict[str, Any]:
         """``POST /api/desktop/launch-game``：按当前有效后端启动 Ex_M 或 GFU。
 
-        无参数、独立进程（DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP）、不等待。
+        无参数、不等待；GFU 走 DETACHED_PROCESS，Ex_M 走隐藏控制台并捕获 stdout/stderr。
         只校验路径、后端 loader 与配置；测试里 mock ``subprocess.Popen``，不会真的启动游戏。
         """
 
@@ -842,6 +915,7 @@ class WebApp:
         self.launch_policy.wait_initial_check(3.0)
         policy = self.launch_policy.status()
         backend = str(policy.get("effective_backend") or "exh")
+        self._clear_launch_capture()
         if backend == "gfu":
             gfu_dir = gfulib.find_gfu_dir()
             if gfu_dir is None:
@@ -875,7 +949,24 @@ class WebApp:
         if not game_path or not desktoplib.is_valid_game_exe(game_path):
             raise ValueError(desktoplib.GAME_PATH_UNSET_ERROR)
         self.log(f"启动后端解析：policy revision={policy.get('revision')} action={policy.get('action')} → Ex_M", "desktop")
-        return self._start_detached(loader, release_dir, "exh")
+        try:
+            capture = self._new_launch_capture(build_exm_launch_lines(game_path, release_dir))
+        except OSError as exc:
+            self.log(f"创建 Ex_M 启动信息临时目录失败: {exc}", "desktop")
+            raise ValueError(f"启动原神失败: {exc}") from exc
+        try:
+            return self._start_detached(
+                loader,
+                release_dir,
+                "exh",
+                output_path=capture.log_path,
+            )
+        except Exception:
+            with self.lock:
+                if self._launch_capture is capture:
+                    self._launch_capture = None
+            capture.cleanup()
+            raise
 
     def game_status(self) -> dict[str, Any]:
         """``GET /api/desktop/game-status``：供前端轮询原神是否已启动，用于自动最小化窗口。"""
@@ -1640,6 +1731,13 @@ class WebApp:
         state = self.update_installer.start(check)
         return {"ok": True, **state}
 
+    def cancel_update_install(self, *, local: bool = True) -> dict[str, Any]:
+        """``POST /api/update/install/cancel``：仅本机可取消下载中的更新。"""
+        if not local:
+            raise PermissionError("仅允许本机操作")
+        state = self.update_installer.cancel()
+        return {"ok": True, **state}
+
     def _quit_for_update(self) -> None:
         """一键更新：下载/校验/辅助脚本就绪后让出主程序（桌面壳保存状态并退出窗口）。"""
 
@@ -1957,6 +2055,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desktop/game-status":
                 self.send_json(self.app.game_status())
                 return
+            if path == "/api/desktop/launch-info":
+                self.send_json(self.app.launch_info_status())
+                return
             if path == "/api/launch-policy/status":
                 self.send_json({"ok": True, **self.app.launch_policy_status()})
                 return
@@ -2067,6 +2168,17 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     result = self.app.start_update_install(local=self._client_is_local())
                 except UpdateInstallBusy as exc:
+                    self.send_error_json(str(exc), HTTPStatus.CONFLICT)
+                    return
+                except UpdateInstallError as exc:
+                    self.send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                    return
+                self.send_json(result)
+                return
+            if path == "/api/update/install/cancel":
+                try:
+                    result = self.app.cancel_update_install(local=self._client_is_local())
+                except UpdateInstallNotCancellable as exc:
                     self.send_error_json(str(exc), HTTPStatus.CONFLICT)
                     return
                 except UpdateInstallError as exc:

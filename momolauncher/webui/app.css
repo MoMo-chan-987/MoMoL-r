@@ -6393,12 +6393,48 @@ input:focus, select:focus, textarea:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.update-install-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.update-install-copy {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 6px;
+  min-width: 0;
+}
+
 .update-install-detail {
   margin: 0;
   font-size: 11.5px;
   line-height: 1.55;
   color: #655476;
   overflow-wrap: anywhere;
+}
+
+.update-install-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 5px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.update-install-cancel svg {
+  width: 12px;
+  height: 12px;
 }
 
 .update-install.is-error {

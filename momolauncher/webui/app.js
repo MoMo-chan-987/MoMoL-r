@@ -64,6 +64,9 @@ let updateInstallPollTimer = 0;  // 安装版一键更新状态轮询（与后�
 let updateInstallPollInFlight = false;
 let updateInstallPollFailures = 0;
 let updateInstallExitPending = false; // 应用退出安装导致轮询失败：保持“正在安装并重启…”，不报错误
+let updateInstallStarting = false;    // /api/update/install 请求尚未返回：先不允许取消
+let updateInstallCancelPending = false; // 正在提交取消下载请求
+let updateInstallRequestEpoch = 0;    // 丢弃取消前后已经过期的轮询响应
 const UPDATE_BANNER_DISMISS_KEY = "momolauncher.dismissed_update_release_v1";
 const UPDATE_INTERVAL_OPTIONS = [1, 3, 6, 12, 24];
 let desktopInfo = null;          // GET /api/desktop/info 的结果
@@ -78,8 +81,15 @@ let unsavedSettingsReturnFocus = null;
 let launchingGame = false;
 let gameStartPollTimer = 0;
 let gameStartPollSeq = 0;
+let launchFeedbackTimer = 0;
+let launchFeedbackSeq = 0;
+let launchFeedbackLines = [];
+let launchFeedbackReturnFocus = null;
+let launchFeedbackGameStarted = false;
 const GAME_START_POLL_INTERVAL = 1200;
 const GAME_START_POLL_TIMEOUT = 180000;
+const LAUNCH_FEEDBACK_POLL_INTERVAL = 500;
+const LAUNCH_FEEDBACK_POLL_TIMEOUT = 20000;
 let desktopInfoSeq = 0;
 let dailyTasksState = null;      // GET /api/status 的 daily_tasks
 let dailyTasksSignature = "";    // 避免 3 秒轮询无变化时反复重建 DOM
@@ -2708,6 +2718,170 @@ function updateLaunchButton() {
   if (labelEl) labelEl.textContent = label;
 }
 
+function ensureLaunchFeedbackDialog() {
+  let layer = $("launchFeedbackLayer");
+  if (layer) return layer;
+  layer = document.createElement("div");
+  layer.id = "launchFeedbackLayer";
+  layer.className = "modal-layer launch-feedback-layer";
+  layer.setAttribute("role", "presentation");
+  layer.hidden = true;
+  layer.innerHTML =
+    '<button class="modal-scrim" id="launchFeedbackScrim" type="button" aria-label="关闭启动信息"></button>'
+    + '<div class="dialog launch-feedback-dialog" role="dialog" aria-modal="true" aria-labelledby="launchFeedbackTitle" aria-describedby="launchFeedbackSub">'
+    + '<div class="dialog-head"><div><div class="eyebrow">EX_M LAUNCH</div><h2 id="launchFeedbackTitle">Ex_M 启动信息</h2><p id="launchFeedbackSub">正在启动原神，请稍候…</p></div><button class="icon-btn" id="launchFeedbackClose" type="button" aria-label="关闭启动信息"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg></button></div>'
+    + '<div class="launch-feedback-body" id="launchFeedbackBody" role="status" aria-live="polite" aria-busy="true"><p class="launch-feedback-empty">正在等待 Ex_M 启动信息…</p></div>'
+    + '<div class="dialog-foot"><span class="muted">Ex_M 的控制台输出已转换为应用内提醒。</span><div class="btn-row"><button class="btn primary" id="launchFeedbackAck" type="button">知道了</button></div></div>'
+    + "</div>";
+  document.body.appendChild(layer);
+  $("launchFeedbackScrim").addEventListener("click", closeLaunchFeedback);
+  $("launchFeedbackClose").addEventListener("click", closeLaunchFeedback);
+  $("launchFeedbackAck").addEventListener("click", closeLaunchFeedback);
+  layer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeLaunchFeedback();
+    }
+  });
+  return layer;
+}
+
+function launchFeedbackRowsHtml(lines) {
+  return lines
+    .map((raw) => {
+      const line = String(raw || "").trim();
+      if (!line) return "";
+      const sep = line.indexOf("：");
+      if (sep > 0 && sep <= 16) {
+        const label = line.slice(0, sep).trim();
+        const value = line.slice(sep + 1).trim();
+        return `<div class="launch-feedback-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value || "—")}</strong></div>`;
+      }
+      const tone = /失败|错误|异常/.test(line)
+        ? " is-error"
+        : /加载完成|完成|成功/.test(line)
+          ? " is-done"
+          : /加载中|正在|等待/.test(line)
+            ? " is-loading"
+            : "";
+      return `<div class="launch-feedback-row is-message${tone}"><strong>${escapeHtml(line)}</strong></div>`;
+    })
+    .join("");
+}
+
+function renderLaunchFeedback(info) {
+  const body = $("launchFeedbackBody");
+  if (!body || !info || typeof info !== "object") return;
+  const lines = Array.isArray(info.lines)
+    ? info.lines.map((item) => String(item || "").trim()).filter(Boolean).slice(0, 24)
+    : [];
+  const state = String(info.state || "");
+  let ready = state === "ready" || lines.some((line) => line.includes("加载完成"));
+  if (launchFeedbackGameStarted && !lines.some((line) => line.includes("加载完成"))) {
+    lines.push("加载完成");
+    ready = true;
+  }
+  launchFeedbackLines = lines;
+  body.innerHTML = lines.length
+    ? launchFeedbackRowsHtml(lines)
+    : '<p class="launch-feedback-empty">正在等待 Ex_M 启动信息…</p>';
+  body.setAttribute("aria-busy", ready ? "false" : "true");
+  const sub = $("launchFeedbackSub");
+  if (sub) {
+    sub.textContent = ready
+      ? "Ex_M 已加载完成。"
+      : lines.length
+        ? "正在启动原神，正在读取 Ex_M 输出…"
+        : "正在启动原神，请稍候…";
+  }
+}
+
+function openLaunchFeedback() {
+  const layer = ensureLaunchFeedbackDialog();
+  if (layer.hidden) launchFeedbackReturnFocus = $("launchGameBtn") || document.activeElement;
+  launchFeedbackLines = [];
+  launchFeedbackGameStarted = false;
+  layer.hidden = false;
+  renderLaunchFeedback(null);
+  const body = $("launchFeedbackBody");
+  if (body) {
+    body.innerHTML = '<p class="launch-feedback-empty">正在等待 Ex_M 启动信息…</p>';
+    body.setAttribute("aria-busy", "true");
+  }
+  const sub = $("launchFeedbackSub");
+  if (sub) sub.textContent = "正在启动原神，请稍候…";
+  setTimeout(() => $("launchFeedbackAck")?.focus?.(), 0);
+}
+
+function stopLaunchFeedbackPolling() {
+  if (launchFeedbackTimer) {
+    clearTimeout(launchFeedbackTimer);
+    launchFeedbackTimer = 0;
+  }
+  launchFeedbackSeq += 1;
+}
+
+function closeLaunchFeedback() {
+  stopLaunchFeedbackPolling();
+  const layer = $("launchFeedbackLayer");
+  if (layer) layer.hidden = true;
+  if (launchFeedbackReturnFocus?.isConnected && typeof launchFeedbackReturnFocus.focus === "function") {
+    try {
+      launchFeedbackReturnFocus.focus({ preventScroll: true });
+    } catch {
+      // 焦点恢复失败不影响启动流程
+    }
+  }
+  launchFeedbackReturnFocus = null;
+}
+
+function startLaunchFeedbackPolling() {
+  stopLaunchFeedbackPolling();
+  const seq = launchFeedbackSeq;
+  const startedAt = Date.now();
+  const poll = async () => {
+    if (seq !== launchFeedbackSeq) return;
+    try {
+      const data = await api("/api/desktop/launch-info", { cache: "no-store" });
+      if (seq !== launchFeedbackSeq) return;
+      const info = data?.launch;
+      if (info) renderLaunchFeedback(info);
+      if (info?.state === "ready" || launchFeedbackGameStarted) {
+        launchFeedbackTimer = 0;
+        return;
+      }
+    } catch {
+      // 单次读取失败不退出；后续继续轮询到超时
+    }
+    if (seq !== launchFeedbackSeq) return;
+    if (Date.now() - startedAt >= LAUNCH_FEEDBACK_POLL_TIMEOUT) {
+      launchFeedbackTimer = 0;
+      const body = $("launchFeedbackBody");
+      if (body) body.setAttribute("aria-busy", "false");
+      if (body && !launchFeedbackLines.length) {
+        body.innerHTML =
+          '<p class="launch-feedback-empty">未读取到 Ex_M 输出；游戏可能仍在启动，请稍候查看游戏窗口。</p>';
+        const sub = $("launchFeedbackSub");
+        if (sub) sub.textContent = "未读取到更多启动信息";
+      } else {
+        const sub = $("launchFeedbackSub");
+        if (sub) sub.textContent = "未继续收到 Ex_M 输出，请查看游戏窗口。";
+      }
+      return;
+    }
+    launchFeedbackTimer = setTimeout(poll, LAUNCH_FEEDBACK_POLL_INTERVAL);
+  };
+  poll();
+}
+
+function finishLaunchFeedbackFromGameStart() {
+  launchFeedbackGameStarted = true;
+  const layer = $("launchFeedbackLayer");
+  if (!layer || layer.hidden || !launchFeedbackLines.length) return;
+  stopLaunchFeedbackPolling();
+  renderLaunchFeedback({ backend: "exh", state: "ready", lines: launchFeedbackLines });
+}
+
 function stopGameStartPolling() {
   if (gameStartPollTimer) {
     clearTimeout(gameStartPollTimer);
@@ -2730,6 +2904,7 @@ function startGameStartPolling() {
       if (seq !== gameStartPollSeq) return;
       if (data?.running) {
         gameStartPollTimer = 0;
+        finishLaunchFeedbackFromGameStart();
         const behavior = desktopInfo?.post_launch_behavior || "minimize_to_taskbar";
         if (behavior === "stay_open") {
           showToast("原神已启动，窗口保持显示");
@@ -2779,6 +2954,10 @@ async function launchGame() {
       body: "{}",
     });
     showToast(response?.message || "正在启动原神…");
+    if (response?.backend === "exh" && response?.started !== false) {
+      openLaunchFeedback();
+      startLaunchFeedbackPolling();
+    }
     // ShellExecute/UAC 授权返回后开始检测原神进程；启动成功后自动最小化窗口。
     startGameStartPolling();
   } catch (error) {
@@ -3309,7 +3488,7 @@ function updateDownloadUrl() {
 // ---------------------------------------------------------------------------
 const UPDATE_INSTALL_POLL_INTERVAL = 700;
 const UPDATE_INSTALL_EXIT_MAX_FAILURES = 85; // 约 60 秒；应用退出后轮询失败不再报错
-const UPDATE_INSTALL_ACTIVE = new Set(["downloading", "verifying", "installing", "restarting"]);
+const UPDATE_INSTALL_ACTIVE = new Set(["downloading", "cancelling", "verifying", "installing", "restarting"]);
 
 function updateInstallEligible() {
   const state = updateState;
@@ -3363,7 +3542,7 @@ function formatInstallMegabytes(bytes) {
 }
 
 function updateInstallProgress(install) {
-  if (install.status === "downloading") return install.progress;
+  if (install.status === "downloading" || install.status === "cancelling") return install.progress;
   if (install.status === "verifying" || install.status === "installing" || install.status === "restarting") return 100;
   return 0;
 }
@@ -3373,11 +3552,45 @@ function updateInstallSummaryText() {
   if (updateInstallExitPending || install.status === "restarting" || install.status === "installing") {
     return "正在安装并重启…";
   }
+  if (install.status === "cancelling") return "正在取消下载…";
   if (install.status === "verifying") return "正在校验更新安装包…";
   if (install.status === "downloading") {
     return install.progress > 0 ? `正在下载更新 ${install.progress}%…` : "正在准备下载更新…";
   }
   return "正在一键更新…";
+}
+
+function updateInstallDownloadCopy(install) {
+  const downloaded = formatInstallMegabytes(install.downloaded);
+  const total = formatInstallMegabytes(install.total);
+  let metrics = "";
+  if (downloaded) metrics = total ? `已下载 ${downloaded} / ${total}` : `已下载 ${downloaded}`;
+  else if (total) metrics = `安装包大小 ${total}`;
+  let detail = install.message || (metrics ? "正在下载更新包…" : "正在准备下载…");
+  if (metrics && /MB/i.test(detail)) metrics = "";
+  return { metrics, detail };
+}
+
+// 轮询时仅更新下载卡片的进度与文字，保留处于焦点/点击中的取消按钮节点。
+function patchUpdateInstallDownloadDom(install) {
+  const card = document.querySelector("#updatePanel .update-install.is-downloading");
+  if (!card) return false;
+  const percent = updateInstallProgress(install);
+  const { metrics, detail } = updateInstallDownloadCopy(install);
+  const badge = card.querySelector(".update-install-badge");
+  if (badge) badge.textContent = `${percent}%`;
+  const bar = card.querySelector(".update-progress");
+  if (bar) {
+    bar.setAttribute("aria-valuenow", String(percent));
+    bar.setAttribute("aria-valuetext", detail);
+    const fill = bar.querySelector("span");
+    if (fill) fill.style.width = `${percent}%`;
+  }
+  const copy = card.querySelector(".update-install-copy");
+  if (copy) {
+    copy.innerHTML = `${metrics ? `<p class="update-install-metrics">${escapeHtml(metrics)}</p>` : ""}<p class="update-install-detail">${escapeHtml(detail)}</p>`;
+  }
+  return true;
 }
 
 function updateInstallStatusHtml() {
@@ -3397,6 +3610,7 @@ function updateInstallStatusHtml() {
   let badge = "";
   let detail = "";
   let metrics = "";
+  let cancelHtml = "";
   if (isError) {
     heading = "一键更新未完成";
     badge = "可重试";
@@ -3413,15 +3627,20 @@ function updateInstallStatusHtml() {
     heading = "正在校验安装包";
     badge = "校验中";
     detail = install.message || "正在校验安装包 SHA-256…";
+  } else if (status === "cancelling") {
+    heading = "正在取消下载";
+    badge = `${percent}%`;
+    detail = install.message || "正在取消下载…";
   } else {
     heading = "正在下载更新包";
     badge = `${percent}%`;
-    const downloaded = formatInstallMegabytes(install.downloaded);
-    const total = formatInstallMegabytes(install.total);
-    if (downloaded) metrics = total ? `已下载 ${downloaded} / ${total}` : `已下载 ${downloaded}`;
-    else if (total) metrics = `安装包大小 ${total}`;
-    detail = install.message || (metrics ? "正在下载更新包…" : "正在准备下载…");
-    if (metrics && /MB/i.test(detail)) metrics = "";
+    ({ metrics, detail } = updateInstallDownloadCopy(install));
+    const cancelBlocked = updateInstallCancelPending || updateInstallStarting;
+    const cancelLabel = updateInstallCancelPending ? "正在取消…" : updateInstallStarting ? "正在准备…" : "取消下载";
+    cancelHtml = `<button class="ghost update-install-cancel${updateInstallCancelPending ? " is-loading" : ""}" type="button" data-update-action="cancel-install" ${cancelBlocked ? "disabled" : ""}>
+        <svg><use href="#i-x"></use></svg>
+        <span>${cancelLabel}</span>
+      </button>`;
   }
   return `<div class="update-install is-${escapeAttr(isError ? "error" : isExit ? "restarting" : status)}" role="status" aria-live="polite">
       <div class="update-install-head">
@@ -3433,8 +3652,13 @@ function updateInstallStatusHtml() {
           ? ""
           : `<div class="update-progress" role="progressbar" aria-label="一键更新进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}" aria-valuetext="${escapeAttr(detail)}"><span style="width:${percent}%"></span></div>`
       }
-      ${metrics ? `<p class="update-install-metrics">${escapeHtml(metrics)}</p>` : ""}
-      <p class="update-install-detail">${escapeHtml(detail)}</p>
+      <div class="update-install-foot">
+        <div class="update-install-copy">
+          ${metrics ? `<p class="update-install-metrics">${escapeHtml(metrics)}</p>` : ""}
+          <p class="update-install-detail">${escapeHtml(detail)}</p>
+        </div>
+        ${cancelHtml}
+      </div>
     </div>`;
 }
 
@@ -3456,9 +3680,11 @@ function startUpdateInstallPolling() {
 
 async function pollUpdateInstallStatus() {
   if (updateInstallPollInFlight) return;
+  const pollEpoch = updateInstallRequestEpoch;
   updateInstallPollInFlight = true;
   try {
     const data = await api("/api/update/install-status");
+    if (pollEpoch !== updateInstallRequestEpoch || updateInstallCancelPending) return;
     updateInstallPollFailures = 0;
     updateInstallExitPending = false;
     const install = extractUpdateInstall(data);
@@ -3482,10 +3708,12 @@ async function pollUpdateInstallStatus() {
       renderUpdatePanel();
       updateTopbarBadge();
     } else {
-      renderUpdatePanel();
+      const patched = normalized.status === "downloading" && patchUpdateInstallDownloadDom(normalized);
+      if (!patched) renderUpdatePanel();
       updateTopbarBadge();
     }
   } catch {
+    if (pollEpoch !== updateInstallRequestEpoch || updateInstallCancelPending) return;
     // 应用退出执行安装时，安装状态轮询会连接失败；这不是安装失败，不要弹错误/写 error 状态。
     updateInstallPollFailures += 1;
     updateInstallExitPending = true;
@@ -3503,11 +3731,14 @@ async function pollUpdateInstallStatus() {
 
 function syncUpdateInstallPollingFromState() {
   const install = normalizedUpdateInstall(updateState?.install);
-  if (["downloading", "verifying", "installing"].includes(install.status)) {
+  if (["downloading", "cancelling", "verifying", "installing"].includes(install.status)) {
     if (!updateInstallPollTimer) startUpdateInstallPolling();
-  } else if (install.status === "restarting" || install.status === "error") {
+  } else if (install.status === "restarting" || install.status === "error" || install.status === "cancelled") {
     stopUpdateInstallPolling();
-    if (install.status === "error" && updateBusy === "install" && !updateInstallExitPending) {
+    if (
+      (install.status === "error" && updateBusy === "install" && !updateInstallExitPending) ||
+      install.status === "cancelled"
+    ) {
       updateBusy = "";
     }
   }
@@ -3517,6 +3748,9 @@ async function startUpdateInstall() {
   if (updateBusy || updateState?.checking) return;
   if (!updateInstallEligible() || updateInstallIsActive()) return;
   updateBusy = "install";
+  updateInstallStarting = true;
+  updateInstallCancelPending = false;
+  updateInstallRequestEpoch += 1;
   updateInstallExitPending = false;
   updateInstallPollFailures = 0;
   stopUpdateStatusPolling();
@@ -3584,7 +3818,56 @@ async function startUpdateInstall() {
     renderUpdatePanel();
     updateTopbarBadge();
     startUpdateInstallPolling();
+  } finally {
+    updateInstallStarting = false;
+    renderUpdatePanel();
+    updateTopbarBadge();
   }
+}
+
+async function cancelUpdateInstall() {
+  if (updateInstallCancelPending || updateInstallStarting) return;
+  const current = normalizedUpdateInstall(updateState?.install);
+  if (current.status !== "downloading") return;
+  updateInstallCancelPending = true;
+  updateInstallRequestEpoch += 1;
+  renderUpdatePanel();
+  updateTopbarBadge();
+  let shouldRefresh = false;
+  try {
+    const data = await api("/api/update/install/cancel", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    const responseInstall = extractUpdateInstall(data);
+    if (responseInstall) {
+      updateState = {
+        ...(updateState || {}),
+        install: {
+          ...(updateState?.install && typeof updateState.install === "object" ? updateState.install : {}),
+          ...responseInstall,
+        },
+      };
+    }
+    const next = normalizedUpdateInstall(updateState?.install);
+    updateInstallExitPending = false;
+    if (next.status === "cancelled" || !UPDATE_INSTALL_ACTIVE.has(next.status)) {
+      stopUpdateInstallPolling();
+      if (updateBusy === "install") updateBusy = "";
+    }
+    if (next.status === "cancelled" || next.status === "cancelling") {
+      showToast("已取消下载更新包");
+    }
+  } catch (error) {
+    showToast(desktopErrorText(error, "取消下载失败，请稍后重试。"));
+    shouldRefresh = true;
+  } finally {
+    updateInstallCancelPending = false;
+    updateInstallRequestEpoch += 1;
+    renderUpdatePanel();
+    updateTopbarBadge();
+  }
+  if (shouldRefresh) await pollUpdateInstallStatus();
 }
 
 // 外部链接：桌面壳提供 pywebview.api.open_external 时优先走它，否则在新标签页打开。
@@ -4112,6 +4395,7 @@ function bindUpdateEvents() {
     const action = button.dataset.updateAction;
     if (action === "check") checkForUpdate();
     else if (action === "install") startUpdateInstall();
+    else if (action === "cancel-install") cancelUpdateInstall();
     else if (action === "download") openUpdateDownload();
     else if (action === "open") openUpdatePanel();
     else if (action === "dismiss-banner") dismissUpdateBanner();

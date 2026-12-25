@@ -450,6 +450,7 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         cls.html = (WEBUI / "index.html").read_text(encoding="utf-8")
         cls.js = (WEBUI / "app.js").read_text(encoding="utf-8")
         cls.css = (WEBUI / "app.css").read_text(encoding="utf-8")
+        cls.ui_css = (WEBUI / "ui.css").read_text(encoding="utf-8")
         cls.update_js = _block(cls.js, "// 版本检查与 GitHub Release 下载提示", "function refreshDashboard() {")
 
     def test_update_panel_markup_uses_release_terms(self):
@@ -673,6 +674,37 @@ class ReleaseUpdateUiTests(unittest.TestCase):
         self.assertIn('data-update-action="install"', render)
         for needle in (".update-install", ".update-progress", ".update-install.is-error", "#updateBannerInstallBtn"):
             self.assertIn(needle, self.css)
+
+    def test_download_can_be_cancelled_and_progress_badge_uses_accent(self):
+        u = self.update_js
+        for needle in (
+            '/api/update/install/cancel',
+            "cancelUpdateInstall",
+            'data-update-action="cancel-install"',
+            "取消下载",
+            "正在取消…",
+            "updateInstallStarting",
+            "updateInstallCancelPending",
+            "updateInstallRequestEpoch",
+            "patchUpdateInstallDownloadDom",
+            "updateInstallDownloadCopy",
+            "正在取消下载",
+            '"cancelling"',
+            "已取消下载更新包",
+        ):
+            self.assertIn(needle, u, f"取消下载逻辑缺少 {needle}")
+        cancel = _block(u, "async function cancelUpdateInstall() {", "// 外部链接：桌面壳")
+        self.assertIn("/api/update/install/cancel", cancel)
+        self.assertIn('method: "POST"', cancel)
+        self.assertIn('showToast("已取消下载更新包")', cancel)
+        poll = _block(u, "async function pollUpdateInstallStatus() {", "function syncUpdateInstallPollingFromState() {")
+        self.assertIn("pollEpoch !== updateInstallRequestEpoch", poll)
+        self.assertIn("patchUpdateInstallDownloadDom", poll)
+        self.assertIn('"downloading"', u)
+        self.assertIn("updateInstallCancelPending ? \"正在取消…\"", u)
+        for needle in (".update-install-foot", ".update-install-copy", ".update-install-cancel"):
+            self.assertIn(needle, self.css)
+        self.assertIn(".update-install:not(.is-error) .update-install-head .update-install-badge { color: var(--accent); }", self.ui_css)
 
 
 class DailyTasksUiTests(unittest.TestCase):

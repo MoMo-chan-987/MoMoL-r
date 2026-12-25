@@ -39,13 +39,22 @@ class LaunchElevationTests(_AppCase):
         args = shell.call_args.args
         self.assertEqual(args[0], None)
         self.assertEqual(args[1], "runas")
-        self.assertEqual(args[2], str(self.release.resolve() / "loader.release.exe"))
-        self.assertIsNone(args[3])
+        cmd_exe = os.environ.get("ComSpec") or str(
+            pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+        )
+        self.assertEqual(os.path.normcase(args[2]), os.path.normcase(cmd_exe))
+        self.assertIsInstance(args[3], str)
+        self.assertIn(str(self.release.resolve() / "loader.release.exe"), args[3])
+        self.assertIn("launch.log", args[3])
+        self.assertIn(">", args[3])
+        self.assertIn("2>&1", args[3])
         self.assertEqual(args[4], str(self.release.resolve()))
-        self.assertEqual(args[5], 1)
+        self.assertEqual(args[5], 0)
         self.assertEqual(result["started"], True)
         self.assertIn("管理员", result["message"])
         self.assertTrue(any("管理员权限" in line for line in self.app.logs))
+        self.assertTrue(any("隐藏控制台并捕获输出" in line for line in self.app.logs))
+        self.assertEqual(self.app.launch_info_status()["launch"]["state"], "running")
 
     def test_uac_cancelled_returns_clear_error(self):
         err = OSError(740, "请求的操作需要提升")
