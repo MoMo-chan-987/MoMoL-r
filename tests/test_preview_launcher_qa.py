@@ -78,14 +78,15 @@ class PreviewStaticContractTests(unittest.TestCase):
         start = self.js[idx:idx + 1600]
         self.assertIn("ensureNoteLoaded();", start)
         self.assertIn("loadConfig()", start)
-        # Preview verify action clears signature then switches to note (no GET);
+        # Preview verify action clears signature then starts verification on the current view (no GET);
         # open-note only switches; refresh/retry go through the shared loader.
         act = self.preview_js[self.preview_js.index('action === "refresh"'):]
         self.assertIn('action === "refresh" || action === "retry"', act)
         self.assertIn("loadDailyNote();", act)
         verify_block = act[act.index('action === "verify"'):act.index('action === "open-note"')]
         self.assertIn("noteLastVerifySignature = \"\"", verify_block)
-        self.assertIn('switchView("note")', verify_block)
+        self.assertIn('maybeAutoVerifyNote();', verify_block)
+        self.assertNotIn('switchView("note")', verify_block)
         self.assertNotIn("loadDailyNote", verify_block)
         open_block = act[act.index('action === "open-note"'):act.index("if (typeof document")]
         self.assertIn('switchView("note")', open_block)

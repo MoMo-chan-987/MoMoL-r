@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""验证码自动识别模块已移除；人工 Geetest / 短信验证码保留；版本号使用日期式 12252。"""
+"""验证码自动识别模块已移除；人工 Geetest / 短信验证码保留；版本号使用日期式 12253。"""
 
 from __future__ import annotations
 
@@ -92,43 +92,43 @@ class CaptchaRecognitionRemovedTests(unittest.TestCase):
 
 
 class DateVersionTests(unittest.TestCase):
-    def test_version_is_12252_across_metadata(self):
-        self.assertEqual(__version__, "12252")
+    def test_version_is_12253_across_metadata(self):
+        self.assertEqual(__version__, "12253")
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(project["project"]["version"], "12252")
+        self.assertEqual(project["project"]["version"], "12253")
         iss = (ROOT / "installer" / "MoMoLauncher.iss").read_text(encoding="utf-8")
-        self.assertIn('#define MyAppVersion "12252"', iss)
-        self.assertIn("VersionInfoVersion=12252.0.0.0", iss)
+        self.assertIn('#define MyAppVersion "12253"', iss)
+        self.assertIn("VersionInfoVersion=12253.0.0.0", iss)
         vi = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(12252, 0, 0, 0)", vi)
-        self.assertIn("'FileVersion', '12252'", vi)
+        self.assertIn("filevers=(12253, 0, 0, 0)", vi)
+        self.assertIn("'FileVersion', '12253'", vi)
 
     def test_numeric_version_comparison_and_legacy(self):
-        self.assertEqual(updater.normalize_version("v12253"), "12253")
-        self.assertEqual(updater.get_current_version(), "12252")
-        self.assertEqual(updater.parse_version("v12253"), (12253, 0, 0))
-        self.assertGreater(updater.parse_version("12253"), updater.parse_version("12252"))
-        self.assertGreater(updater.parse_version("12252"), updater.parse_version("v0.9.9"))
+        self.assertEqual(updater.normalize_version("v12254"), "12254")
+        self.assertEqual(updater.get_current_version(), "12253")
+        self.assertEqual(updater.parse_version("v12254"), (12254, 0, 0))
+        self.assertGreater(updater.parse_version("12254"), updater.parse_version("12253"))
+        self.assertGreater(updater.parse_version("12253"), updater.parse_version("v0.9.9"))
         self.assertEqual(updater.parse_version("v1.2.3"), (1, 2, 3))
         # 跨年可改用 7 位 YYMMDD+序号，仍能保持单调
-        self.assertGreater(updater.parse_version("2701010"), updater.parse_version("12252"))
+        self.assertGreater(updater.parse_version("2701010"), updater.parse_version("12253"))
 
     def test_update_check_with_date_versions(self):
         payload = {
-            "tag_name": "v12253",
-            "name": "MoMoL++++++r v12253",
+            "tag_name": "v12254",
+            "name": "MoMoL++++++r v12254",
             "body": "修复问题",
             "published_at": "2026-12-24T00:00:00Z",
-            "html_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/tag/v12253",
+            "html_url": "https://github.com/MoMo-chan-987/MoMoL-r/releases/tag/v12254",
             "draft": False,
             "prerelease": False,
             "assets": [],
         }
         check = updater.parse_release(payload)
-        self.assertEqual((check["current"], check["latest"], check["has_update"]), ("12252", "12253", True))
-        same = updater.parse_release({**payload, "tag_name": "v12252"}, current_version="12252")
+        self.assertEqual((check["current"], check["latest"], check["has_update"]), ("12253", "12254", True))
+        same = updater.parse_release({**payload, "tag_name": "v12253"}, current_version="12253")
         self.assertFalse(same["has_update"])
-        older = updater.parse_release({**payload, "tag_name": "v12239"}, current_version="12252")
+        older = updater.parse_release({**payload, "tag_name": "v12239"}, current_version="12253")
         self.assertFalse(older["has_update"])
 
 

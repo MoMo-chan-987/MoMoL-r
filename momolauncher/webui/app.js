@@ -72,6 +72,9 @@ let desktopLoadError = "";
 let desktopSaving = false;
 let desktopSaveMessage = { tone: "", text: "" };
 let desktopDraft = null;         // 保存失败时保留用户输入，避免输入框被旧值冲掉
+let unsavedSettingsDialogPromise = null;
+let unsavedSettingsDialogResolve = null;
+let unsavedSettingsReturnFocus = null;
 let launchingGame = false;
 let gameStartPollTimer = 0;
 let gameStartPollSeq = 0;
@@ -2165,11 +2168,19 @@ function applyViewState(targetView, { direction = "", animateEnter = false } = {
   momoEmit("momo:view", targetView);
 }
 
-function switchView(view, { animate = true } = {}) {
+function switchView(view, { animate = true, skipUnsavedGuard = false } = {}) {
   const targetView = view || "dashboard";
-  const prevView = activeView;
   const panels = Array.from(document.querySelectorAll("[data-view-panel]"));
   if (!panels.some((panel) => panel.dataset.viewPanel === targetView)) return;
+  if (!skipUnsavedGuard && targetView !== activeView && hasUnsavedDesktopChanges()) {
+    // 设置未保存时先提醒；全部应用 / 放弃更改成功后再真正切换。
+    if (unsavedSettingsDialogPromise) return;
+    guardUnsavedDesktopChanges().then((ok) => {
+      if (ok) switchView(targetView, { animate, skipUnsavedGuard: true });
+    });
+    return;
+  }
+  const prevView = activeView;
   const currentPanel = panels.find(
     (panel) => !panel.classList?.contains?.("is-hidden"),
   );
@@ -2621,7 +2632,12 @@ const DESKTOP_CLOSE_BEHAVIOR_OPTIONS = [
   { value: "minimize_to_tray", label: "最小化到系统托盘" },
   { value: "exit", label: "直接退出程序" },
 ];
-const DESKTOP_SAVE_LABEL = "保存桌面设置";
+const DESKTOP_POST_LAUNCH_OPTIONS = [
+  { value: "minimize_to_taskbar", label: "最小化到任务栏（默认）" },
+  { value: "minimize_to_tray", label: "最小化到系统托盘" },
+  { value: "stay_open", label: "保持窗口显示" },
+];
+const DESKTOP_SAVE_LABEL = "保存启动设置";
 const DESKTOP_EXM_FPS_MIN = 1;
 const DESKTOP_EXM_FPS_MAX = 1000;
 const DESKTOP_EXM_FPS_ERROR = `帧率上限 fpsvalue 必须是 ${DESKTOP_EXM_FPS_MIN}–${DESKTOP_EXM_FPS_MAX} 的整数`;
@@ -2714,11 +2730,19 @@ function startGameStartPolling() {
       if (seq !== gameStartPollSeq) return;
       if (data?.running) {
         gameStartPollTimer = 0;
-        showToast("原神已启动，窗口已最小化到任务栏");
-        try {
-          await window.pywebview?.api?.minimize_window?.();
-        } catch {
-          // 最小化失败不影响已启动的游戏；窗口保持原样
+        const behavior = desktopInfo?.post_launch_behavior || "minimize_to_taskbar";
+        if (behavior === "stay_open") {
+          showToast("原神已启动，窗口保持显示");
+        } else {
+          const message = behavior === "minimize_to_tray"
+            ? "原神已启动，窗口已最小化到系统托盘"
+            : "原神已启动，窗口已最小化到任务栏";
+          showToast(message);
+          try {
+            await window.pywebview?.api?.minimize_window?.();
+          } catch {
+            // 最小化/隐藏失败不影响已启动的游戏；窗口保持原样
+          }
         }
         return;
       }
@@ -2824,6 +2848,29 @@ function renderDesktopSettings() {
     closeSelect.disabled = !editable;
   }
 
+  const postLaunchSelect = $("desktopPostLaunchBehavior");
+  if (postLaunchSelect) {
+    const options =
+      Array.isArray(info?.post_launch_behavior_options) && info.post_launch_behavior_options.length
+        ? info.post_launch_behavior_options
+        : DESKTOP_POST_LAUNCH_OPTIONS;
+    const signature = JSON.stringify(options.map((item) => [item.value, item.label]));
+    if (postLaunchSelect.dataset.optionsSignature !== signature) {
+      postLaunchSelect.innerHTML = options
+        .map(
+          (item) =>
+            `<option value="${escapeAttr(item.value)}">${escapeHtml(item.label || item.value)}</option>`,
+        )
+        .join("");
+      postLaunchSelect.dataset.optionsSignature = signature;
+    }
+    const wantedPostLaunch = draft?.post_launch_behavior ?? info?.post_launch_behavior;
+    postLaunchSelect.value = options.some((item) => item.value === wantedPostLaunch)
+      ? wantedPostLaunch
+      : "minimize_to_taskbar";
+    postLaunchSelect.disabled = !editable;
+  }
+
   const autoCheck = $("desktopAutostart");
   const autoHint = $("desktopAutostartHint");
   const autoSupported = Boolean(info?.autostart_supported);
@@ -2904,7 +2951,7 @@ function renderDesktopSettings() {
   if (saveBtn) {
     saveBtn.disabled = !editable;
     saveBtn.classList.toggle("is-loading", desktopSaving);
-    saveBtn.title = info?.local === false ? "仅允许本机修改桌面设置" : "保存桌面设置";
+    saveBtn.title = info?.local === false ? "仅允许本机修改启动设置" : "保存启动设置";
     const label = $("desktopSaveLabel");
     if (label) label.textContent = desktopSaving ? "保存中…" : DESKTOP_SAVE_LABEL;
   }
@@ -2965,16 +3012,16 @@ async function loadDesktopInfo() {
 }
 
 async function saveDesktopSettings() {
-  if (desktopSaving || desktopLoading) return;
+  if (desktopSaving || desktopLoading) return false;
   if (!desktopInfo) {
     desktopSaveMessage = { tone: "error", text: "桌面信息尚未加载，请先点「重新读取」。" };
     renderDesktopSettings();
-    return;
+    return false;
   }
   if (desktopInfo.local === false) {
     desktopSaveMessage = { tone: "warn", text: "当前不是本机访问：桌面设置仅可在运行 MoMoLauncher 的电脑上修改。" };
     renderDesktopSettings();
-    return;
+    return false;
   }
   const closeValue = String($("desktopCloseBehavior")?.value || "");
   const autoValue = Boolean($("desktopAutostart")?.checked);
@@ -2983,13 +3030,19 @@ async function saveDesktopSettings() {
   const exmFpsValue = String($("desktopExmFps")?.value ?? "").trim();
   const exmNditherValue = $("desktopExmNdither")?.checked ? 1 : 0;
   const exmHideuidValue = $("desktopExmHideuid")?.checked ? 1 : 0;
+  const launchBackendValue = String($("desktopLaunchBackend")?.value || "").trim();
+  const gfuFpsValue = String($("desktopGfuFps")?.value ?? "").trim();
+  const postLaunchValue = String($("desktopPostLaunchBehavior")?.value || "").trim();
   const draftSnapshot = {
     close_behavior: closeValue,
+    post_launch_behavior: postLaunchValue,
     autostart: autoValue,
     game_path: String($("desktopGamePath")?.value ?? ""),
     exm_fpsvalue: exmFpsValue,
     exm_ndither: Boolean(exmNditherValue),
     exm_hideuid: Boolean(exmHideuidValue),
+    launch_backend: launchBackendValue,
+    gfu_fps: gfuFpsValue,
   };
   const failValidation = (text) => {
     desktopDraft = draftSnapshot;
@@ -3003,10 +3056,34 @@ async function saveDesktopSettings() {
   if (closeValue && closeValue !== String(desktopInfo.close_behavior || "")) {
     payload.close_behavior = closeValue;
   }
+  const originalPostLaunch = String(desktopInfo.post_launch_behavior || "minimize_to_taskbar");
+  if (postLaunchValue && postLaunchValue !== originalPostLaunch) {
+    if (!["minimize_to_taskbar", "minimize_to_tray", "stay_open"].includes(postLaunchValue)) {
+      failValidation("游戏启动后行为取值无效");
+      return false;
+    }
+    payload.post_launch_behavior = postLaunchValue;
+  }
   if (desktopInfo.autostart_supported) {
     if (autoValue !== Boolean(desktopInfo.autostart)) payload.autostart = autoValue;
   }
   if (nextPath !== originalPath) payload.game_path = nextPath;
+  const originalBackend = String(desktopInfo.launch_backend_preference || "exh");
+  if (launchBackendValue && launchBackendValue !== originalBackend) {
+    if (!["exh", "gfu"].includes(launchBackendValue)) {
+      failValidation("启动器只能是 Ex_M 或 GFU");
+      return false;
+    }
+    payload.launch_backend = launchBackendValue;
+  }
+  const originalGfuFps = Number(desktopInfo.gfu_fps == null ? 120 : desktopInfo.gfu_fps);
+  if (gfuFpsValue !== "" && Number(gfuFpsValue) !== originalGfuFps) {
+    if (!/^\d+$/.test(gfuFpsValue) || Number(gfuFpsValue) < 1 || Number(gfuFpsValue) > 1000) {
+      failValidation("GFU 帧率上限必须是 1–1000 的整数");
+      return false;
+    }
+    payload.gfu_fps = Number(gfuFpsValue);
+  }
   const exmInfo =
     desktopInfo.exm_options && typeof desktopInfo.exm_options === "object" ? desktopInfo.exm_options : null;
   if (desktopInfo.exm_config_available && exmInfo) {
@@ -3016,12 +3093,12 @@ async function saveDesktopSettings() {
     if (exmFpsValue !== originalFps) {
       if (!/^\d+$/.test(exmFpsValue)) {
         failValidation(DESKTOP_EXM_FPS_ERROR);
-        return;
+        return false;
       }
       const fpsNumber = Number(exmFpsValue);
       if (!Number.isInteger(fpsNumber) || fpsNumber < DESKTOP_EXM_FPS_MIN || fpsNumber > DESKTOP_EXM_FPS_MAX) {
         failValidation(DESKTOP_EXM_FPS_ERROR);
-        return;
+        return false;
       }
       exmUpdates.fpsvalue = fpsNumber;
     }
@@ -3042,7 +3119,7 @@ async function saveDesktopSettings() {
     desktopSaveMessage = { tone: "ok", text: "没有需要保存的改动。" };
     renderDesktopSettings();
     showToast("没有需要保存的改动");
-    return;
+    return true;
   }
   desktopSaving = true;
   desktopSaveMessage = { tone: "", text: "" };
@@ -3067,6 +3144,7 @@ async function saveDesktopSettings() {
     updateLaunchButton();
     momoEmit("momo:desktop", desktopInfo);
     showToast("桌面设置已保存");
+    return true;
   } catch (error) {
     desktopSaving = false;
     desktopSaveMessage = { tone: "error", text: desktopErrorText(error, "保存失败，请稍后重试。") };
@@ -3074,7 +3152,98 @@ async function saveDesktopSettings() {
     updateLaunchButton();
     momoEmit("momo:desktop", desktopInfo);
     showToast(desktopSaveMessage.text);
+    return false;
   }
+}
+
+function hasUnsavedDesktopChanges() {
+  const info = desktopInfo;
+  if (!info || info.local === false || desktopLoading || desktopSaving) return false;
+  const diff = (id, baseline) => {
+    const el = $(id);
+    return Boolean(el) && String(el.value ?? "").trim() !== String(baseline ?? "").trim();
+  };
+  if (diff("desktopCloseBehavior", info.close_behavior || "minimize_to_taskbar")) return true;
+  if (diff("desktopPostLaunchBehavior", info.post_launch_behavior || "minimize_to_taskbar")) return true;
+  const auto = $("desktopAutostart");
+  if (auto && info.autostart_supported && Boolean(auto.checked) !== Boolean(info.autostart)) return true;
+  const pathInput = $("desktopGamePath");
+  if (pathInput && String(pathInput.value ?? "").trim() !== String(info.game_path ?? "").trim()) return true;
+  if (diff("desktopLaunchBackend", info.launch_backend_preference || "exh")) return true;
+  if (diff("desktopGfuFps", info.gfu_fps == null ? 120 : info.gfu_fps)) return true;
+  const exm = info.exm_options && typeof info.exm_options === "object" ? info.exm_options : null;
+  if (info.exm_config_available && exm) {
+    const baseFps = exm.fpsvalue === null || exm.fpsvalue === undefined ? "" : String(exm.fpsvalue);
+    const fpsInput = $("desktopExmFps");
+    if (fpsInput && String(fpsInput.value ?? "").trim() !== baseFps) return true;
+    const ndither = $("desktopExmNdither");
+    if (ndither && Boolean(ndither.checked) !== Boolean(Number(exm.ndither) === 1)) return true;
+    const hideuid = $("desktopExmHideuid");
+    if (hideuid && Boolean(hideuid.checked) !== Boolean(Number(exm.hideuid) === 1)) return true;
+  }
+  return false;
+}
+
+function ensureUnsavedSettingsDialog() {
+  let layer = $("unsavedSettingsDialog");
+  if (layer) return layer;
+  layer = document.createElement("div");
+  layer.id = "unsavedSettingsDialog";
+  layer.className = "modal-layer unsaved-settings-dialog-layer";
+  layer.setAttribute("role", "presentation");
+  layer.hidden = true;
+  layer.innerHTML = '<button class="modal-scrim" id="unsavedSettingsScrim" type="button" aria-label="取消切换"></button>'
+    + '<div class="dialog unsaved-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="unsavedSettingsTitle">'
+    + '<div class="dialog-head"><div><div class="eyebrow">UNSAVED CHANGES</div><h2 id="unsavedSettingsTitle">有未保存的设置更改</h2><p>启动或窗口设置已修改，但还没有保存。</p></div><button class="icon-btn" id="unsavedSettingsClose" type="button" aria-label="取消"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"></use></svg></button></div>'
+    + '<div class="unsaved-settings-body"><p>切换前要如何处理这些更改？</p></div>'
+    + '<div class="dialog-foot"><span class="muted">选择「全部应用」会保存当前所有已修改的设置。</span><div class="btn-row"><button class="btn ghost" id="unsavedSettingsCancel" type="button">取消</button><button class="btn ghost" id="unsavedSettingsDiscard" type="button">放弃更改</button><button class="btn primary" id="unsavedSettingsApply" type="button">全部应用</button></div></div></div>';
+  document.body.appendChild(layer);
+  $("unsavedSettingsScrim").addEventListener("click", () => finishUnsavedSettingsDialog("cancel"));
+  $("unsavedSettingsClose").addEventListener("click", () => finishUnsavedSettingsDialog("cancel"));
+  $("unsavedSettingsCancel").addEventListener("click", () => finishUnsavedSettingsDialog("cancel"));
+  $("unsavedSettingsDiscard").addEventListener("click", () => finishUnsavedSettingsDialog("discard"));
+  $("unsavedSettingsApply").addEventListener("click", () => finishUnsavedSettingsDialog("apply"));
+  layer.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); finishUnsavedSettingsDialog("cancel"); }
+  });
+  return layer;
+}
+
+function finishUnsavedSettingsDialog(action) {
+  const layer = $("unsavedSettingsDialog");
+  if (layer) layer.hidden = true;
+  const resolve = unsavedSettingsDialogResolve;
+  unsavedSettingsDialogResolve = null;
+  if (unsavedSettingsReturnFocus && unsavedSettingsReturnFocus.isConnected && typeof unsavedSettingsReturnFocus.focus === "function") {
+    try { unsavedSettingsReturnFocus.focus({ preventScroll: true }); } catch {}
+  }
+  if (resolve) resolve(action);
+}
+
+function guardUnsavedDesktopChanges() {
+  if (!hasUnsavedDesktopChanges()) return Promise.resolve(true);
+  if (unsavedSettingsDialogPromise) return unsavedSettingsDialogPromise;
+  ensureUnsavedSettingsDialog();
+  unsavedSettingsReturnFocus = document.activeElement;
+  const dialogPromise = new Promise((resolve) => {
+    unsavedSettingsDialogResolve = resolve;
+  });
+  unsavedSettingsDialogPromise = dialogPromise.then(async (action) => {
+    if (action === "apply") return await saveDesktopSettings();
+    if (action === "discard") {
+      await loadDesktopInfo();
+      return true;
+    }
+    return false;
+  }).finally(() => {
+    unsavedSettingsDialogPromise = null;
+    unsavedSettingsReturnFocus = null;
+    unsavedSettingsDialogResolve = null;
+  });
+  const layer = $("unsavedSettingsDialog");
+  if (layer) layer.hidden = false;
+  setTimeout(() => $("unsavedSettingsApply")?.focus?.(), 0);
+  return unsavedSettingsDialogPromise;
 }
 
 function bindDesktopEvents() {
@@ -3487,6 +3656,26 @@ function updateReminderBanner() {
   const releaseKey = updateReleaseKey(check);
   const shouldShow = hasUpdate && (!releaseKey || readDismissedUpdateRelease() !== releaseKey);
   banner.classList.toggle("is-hidden", !shouldShow);
+  const miniBanner = $("updateMiniBanner");
+  if (miniBanner) {
+    miniBanner.classList.toggle("is-hidden", !shouldShow);
+    if (shouldShow) {
+      const miniTitle = $("updateMiniBannerTitle");
+      const miniDesc = $("updateMiniBannerDesc");
+      if (miniTitle) {
+        miniTitle.textContent = check?.latest
+          ? `发现新版本 ${updateVersionText(check.latest)}`
+          : "发现新版本";
+      }
+      if (miniDesc) {
+        miniDesc.textContent = updateInstallIsActive() || updateBusy === "install"
+          ? "正在一键更新，点击查看进度"
+          : updateInstallHasError()
+            ? "一键更新失败，点击查看并重试"
+            : "点击查看并更新";
+      }
+    }
+  }
   scheduleLogFit();
 
   const installable = updateInstallEligible();
@@ -3541,20 +3730,28 @@ function updateTopbarBadge() {
   const cfgUpdate = config?.update || updateState?.config || {};
   const checkOnStart = Boolean(cfgUpdate.check_on_start ?? true);
   const intervalHours = normalizedUpdateInterval(cfgUpdate.check_interval_hours ?? 6);
-  if (badgeBtn) badgeBtn.classList.toggle("is-hidden", !hasUpdate);
   if (badgeBtn) {
+    // 更新入口常驻；有更新时只显示橙点与提示文案，不再把按钮隐藏掉。
+    badgeBtn.classList.toggle("has-update", hasUpdate);
     if (installActive || updateBusy === "install") {
       badgeBtn.title = "正在一键更新，点击查看进度";
+      badgeBtn.setAttribute("aria-label", "正在一键更新，点击查看进度");
     } else if (installFailed) {
       badgeBtn.title = "一键更新失败，点击查看并重试";
+      badgeBtn.setAttribute("aria-label", "一键更新失败，点击查看并重试");
+    } else if (hasUpdate) {
+      badgeBtn.title = `发现新版本 ${updateVersionText(check?.latest)}，点击查看更新`;
+      badgeBtn.setAttribute("aria-label", badgeBtn.title);
+    } else if (updateError || updateState?.last_error || updateState?.status === "error") {
+      badgeBtn.title = "检查更新失败，点击查看";
+      badgeBtn.setAttribute("aria-label", "检查更新失败，点击查看");
     } else {
-      badgeBtn.title = hasUpdate
-        ? `发现新版本 ${updateVersionText(check?.latest)}，点击查看更新`
-        : "发现新版本，点击查看更新";
+      badgeBtn.title = "版本更新与检查";
+      badgeBtn.setAttribute("aria-label", "版本更新与检查");
     }
   }
-  if (badgeText && hasUpdate) {
-    badgeText.textContent = "新版本";
+  if (badgeText) {
+    badgeText.textContent = hasUpdate ? "新版本" : "";
   }
   if (summaryNote) {
     if (updateBusy === "check" || updateBusy === "auto-check" || updateState?.checking) {
@@ -3901,9 +4098,7 @@ function openUpdatePanel() {
 function dismissUpdateBanner() {
   const releaseKey = updateReleaseKey(updateState?.check);
   if (releaseKey) writeDismissedUpdateRelease(releaseKey);
-  const banner = $("updateBanner");
-  if (banner) banner.classList.add("is-hidden");
-  scheduleLogFit();
+  updateReminderBanner();
 }
 
 function bindUpdateEvents() {
@@ -5083,10 +5278,9 @@ async function loadDailyNote({ autoVerify = true } = {}) {
     if (!noteVerificationTargets(data).length) {
       noteLastVerifySignature = "";
     }
-    if (activeView === NOTE_VIEW) {
-      updateNoteLive();
-      if (autoVerify) maybeAutoVerifyNote();
-    }
+    if (activeView === NOTE_VIEW) updateNoteLive();
+    // 首页便笺预览也允许直接进入人机验证，不必先点开便笺页。
+    if (autoVerify) maybeAutoVerifyNote();
   } catch (error) {
     if (seq !== noteLoadSeq) return;
     noteLoading = false;
@@ -5129,8 +5323,12 @@ function updateNoteLive() {
   });
 }
 
+function noteViewCanAutoVerify() {
+  return activeView === NOTE_VIEW || activeView === "home";
+}
+
 function maybeAutoVerifyNote() {
-  if (activeView !== NOTE_VIEW || noteLoading || noteVerifying || !noteData) return;
+  if (!noteViewCanAutoVerify() || noteLoading || noteVerifying || !noteData) return;
   const next = noteVerificationTargets(noteData).find(
     (target) => target.signature !== noteLastVerifySignature,
   );
@@ -5157,14 +5355,14 @@ async function startNoteVerification(accountName, error) {
     if (!started?.ok || !started?.id || !started?.captcha) {
       throw new Error("米游社没有返回有效的验证任务，请稍后重试");
     }
-    if (activeView !== NOTE_VIEW) {
-      // 申请验证期间用户已切走：不要在其它页面弹窗；清掉去重标记，切回便笺时再自动发起。
+    if (!noteViewCanAutoVerify()) {
+      // 申请验证期间用户已切走：不要在其它页面弹窗；清掉去重标记，回到首页/便笺时再自动发起。
       noteLastVerifySignature = "";
       return;
     }
     await loadScriptOnce("https://static.geetest.com/static/js/gt.0.4.9.js");
     await loadScriptOnce("https://static.geetest.com/v4/gt4.js");
-    if (activeView !== NOTE_VIEW) {
+    if (!noteViewCanAutoVerify()) {
       noteLastVerifySignature = "";
       return;
     }
@@ -5303,7 +5501,7 @@ function notePreviewAlertsHtml(data) {
   if (targets.length) {
     const accountCount = new Set(targets.map((target) => target.accountName)).size;
     let badge = "1 个账号";
-    let detail = "在便笺页完成米游社安全验证后会自动重新查询；也可以先在米游社 App 打开一次「实时便笺」。";
+    let detail = "完成米游社安全验证后会自动重新查询；也可以先在米游社 App 打开一次「实时便笺」。";
     if (accountCount > 1) {
       badge = `${accountCount} 个账号`;
       detail = `${accountCount} 个账号需要完成米游社安全验证，完成后会自动重新查询。`;
@@ -5320,7 +5518,7 @@ function notePreviewAlertsHtml(data) {
         </div>
         <span class="note-preview-alert-detail">${escapeHtml(detail)}</span>
       </div>
-      <button class="primary note-preview-verify-btn" type="button" data-note-preview-action="verify" title="前往便笺页完成米游社安全验证">
+      <button class="primary note-preview-verify-btn" type="button" data-note-preview-action="verify" title="在首页完成米游社安全验证">
         <svg><use href="#i-shield"></use></svg><span>去验证</span>
       </button>
     </div>`);
@@ -5548,9 +5746,9 @@ function bindNoteEvents() {
         noteLastVerifySignature = "";
         loadDailyNote();
       } else if (action === "verify") {
-        // 清掉上次已尝试的验证标记，让进入便笺页时的既有自动弹窗重新触发；不额外发 GET。
+        // 首页即可发起验证，避免必须先点开便笺菜单才弹验证码。
         noteLastVerifySignature = "";
-        switchView("note");
+        maybeAutoVerifyNote();
       } else if (action === "open-note") {
         switchView("note");
       }
@@ -5656,6 +5854,8 @@ window.MomoLegacy = {
   loadDailyNote,
   loadDesktopInfo,
   saveDesktopSettings,
+  hasUnsavedDesktopChanges,
+  guardUnsavedDesktopChanges,
   launchGame,
   openUpdatePanel,
   checkForUpdate,

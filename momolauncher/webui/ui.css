@@ -621,11 +621,14 @@ img { display: block; }
   background: var(--panel-bg); border: 1px solid var(--panel-border); box-shadow: var(--panel-shadow);
   color: var(--text-1); backdrop-filter: blur(24px) saturate(125%); -webkit-backdrop-filter: blur(24px) saturate(125%);
 }
-.hud.is-guest { width: auto; padding: 5px; border-radius: 999px; }
 .hud-account { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; color: inherit; padding: 2px 1px; border-radius: 12px; }
-.hud.is-guest .hud-account { padding: 1px 6px 1px 2px; gap: 6px; }
 .hud-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 1px solid var(--avatar-border); flex: none; }
-.hud-avatar.guest { width: 26px; height: 26px; display: grid; place-items: center; background: var(--hover-bg); }
+.hud-avatar.guest { width: 30px; height: 30px; display: grid; place-items: center; background: var(--hover-bg); }
+/* 启动准备阶段的访客 HUD 保持最初的紧凑胶囊；点「稍后设置」后使用完整 HUD 卡片 */
+.hud.is-guest.is-guest-compact { width: auto; padding: 5px; border-radius: 999px; }
+.hud.is-guest.is-guest-compact .hud-account { padding: 1px 6px 1px 2px; gap: 6px; }
+.hud.is-guest.is-guest-compact .hud-avatar.guest { width: 26px; height: 26px; }
+.left-stack .hud.is-guest.is-guest-compact { align-self: flex-end; }
 .hud-account-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .hud-account-copy strong { font-size: 12.5px; font-weight: 600; letter-spacing: -.01em; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hud-account-copy small { font-size: 10px; color: var(--text-3); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1904,3 +1907,31 @@ body.theme-twilight {
 .launch-policy-modal-body .muted { font-size: 11px; color: var(--text-3); }
 .launch-policy-dialog .dialog-foot { flex-wrap: wrap; }
 .launch-policy-dialog .btn-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* 2026-12-25 更新入口常驻 + 首页/全局小横幅；有更新才显示橙点与横幅 */
+.update-badge-btn .update-dot { display: none; }
+.update-badge-btn.has-update .update-dot { display: block; }
+.update-mini-banner { position: absolute; z-index: 82; top: 54px; right: 22px; display: flex; align-items: center; gap: 9px; max-width: min(320px, calc(100vw - 48px)); padding: 8px 9px 8px 10px; border: 1px solid rgba(232,182,111,.42); border-radius: 14px; background: rgba(22,15,35,.97); color: var(--text-1); box-shadow: 0 16px 42px -16px rgba(0,0,0,.85); backdrop-filter: blur(18px); }
+.update-mini-banner.is-hidden { display: none !important; }
+.update-mini-banner .umb-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 9px; background: rgba(232,182,111,.15); color: var(--accent); }
+.update-mini-banner .umb-copy { display: grid; gap: 1px; min-width: 0; }
+.update-mini-banner .umb-copy strong { font-size: 11.5px; font-weight: 650; white-space: nowrap; color: var(--text-1); }
+.update-mini-banner .umb-copy small { font-size: 10px; color: var(--text-2); white-space: nowrap; }
+.update-mini-banner .umb-view { flex: none; min-height: 27px; padding: 0 9px; border-radius: 8px; border: 0; background: var(--accent); color: #1B1328; font-size: 10.5px; font-weight: 650; cursor: pointer; }
+.update-mini-banner .umb-view:hover { background: var(--accent-strong); }
+.update-mini-banner .umb-dismiss { flex: none; width: 24px; height: 24px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); cursor: pointer; }
+.update-mini-banner .umb-dismiss:hover { background: rgba(238,222,255,.08); color: var(--text-1); }
+
+/* 启动策略通知：大标题用警告琥珀色，副标题改为原大标题的白色；页脚只保留确认按钮 */
+.launch-policy-dialog .dialog-head h2 { color: #FFB454; }
+.launch-policy-dialog #launchPolicyModalSub { color: var(--text-1); }
+.launch-policy-dialog .dialog-foot { justify-content: flex-end; }
+
+/* 未保存的设置更改：切换设置选项卡 / 主页面时提醒，可全部应用、放弃或取消 */
+.unsaved-settings-dialog-layer { position: fixed; z-index: 160; }
+.unsaved-settings-dialog { width: min(560px, calc(100vw - 50px)); }
+.unsaved-settings-body { padding: 16px 0 4px; font-size: 13px; line-height: 1.7; color: var(--text-1); }
+.unsaved-settings-body p { margin: 0; }
+.unsaved-settings-dialog .dialog-foot { flex-wrap: wrap; gap: 12px; }
+.unsaved-settings-dialog .dialog-foot .btn-row { flex-wrap: wrap; }
+

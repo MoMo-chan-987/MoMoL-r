@@ -3,7 +3,7 @@
   "use strict";
 
   const groups = ["startup", "window", "official", "diagnostics", "about"];
-  let activeGroup = "official";
+  let activeGroup = "startup";
 
   function L() { return window.MomoLegacy || {}; }
   function $(id) { return document.getElementById(id); }
@@ -32,8 +32,8 @@
     }
   }
 
-  function openGroup(name) {
-    const next = groups.includes(name) ? name : "official";
+  function applyGroup(name) {
+    const next = groups.includes(name) ? name : "startup";
     activeGroup = next;
     document.querySelectorAll("[data-mm-settings-group]").forEach((button) => {
       const active = button.getAttribute("data-mm-settings-group") === next;
@@ -52,6 +52,21 @@
     try { document.dispatchEvent(new CustomEvent("momo:settings-group", { detail: next })); } catch {}
   }
 
+  async function openGroup(name) {
+    const next = groups.includes(name) ? name : "startup";
+    if (next === activeGroup) { updateMeta(); return true; }
+    if (typeof L().guardUnsavedDesktopChanges === "function") {
+      try {
+        const allowed = await L().guardUnsavedDesktopChanges();
+        if (!allowed) return false;
+      } catch {
+        return false;
+      }
+    }
+    applyGroup(next);
+    return true;
+  }
+
   async function copyText(text, okMessage) {
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); toast(okMessage); return; }
@@ -65,7 +80,7 @@
 
   function bindEvents() {
     document.querySelectorAll("[data-mm-settings-group]").forEach((button) => {
-      button.addEventListener("click", () => openGroup(button.getAttribute("data-mm-settings-group") || "official"));
+      button.addEventListener("click", () => openGroup(button.getAttribute("data-mm-settings-group") || "startup"));
     });
     $("mmWindowSaveBtn")?.addEventListener("click", async () => {
       if (!L().saveDesktopSettings) return;
@@ -92,7 +107,7 @@
   window.MomoSettings = {
     openGroup,
     getActiveGroup: () => activeGroup,
-    init() { bindEvents(); openGroup(activeGroup); updateMeta(); },
+    init() { bindEvents(); applyGroup(activeGroup); updateMeta(); },
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", window.MomoSettings.init);
   else window.MomoSettings.init();

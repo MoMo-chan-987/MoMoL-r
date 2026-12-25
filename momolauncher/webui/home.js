@@ -136,8 +136,17 @@
     if (!host) return;
     const account = currentAccount();
     if (!account) {
+      const guestHeader = `<button class="hud-account" type="button" data-mm-account-toggle aria-haspopup="dialog" aria-expanded="${ui.accountOpen}"><span class="hud-avatar guest">${svg("i-user", 15)}</span><span class="hud-account-copy"><strong>未登录</strong><small>查看账号</small></span>${svg("i-chevron-right", 13)}</button>`;
+      // 启动准备阶段（尚未点「稍后设置」）保持最初的紧凑胶囊，不展示数据行。
+      if (readStore(ONBOARDING_KEY) !== "1") {
+        host.className = "hud is-guest is-guest-compact";
+        host.innerHTML = guestHeader;
+        return;
+      }
+      // 点击「稍后设置」后套用与已登录 HUD 相同的卡片结构与资源行，只替换为未登录文案和占位数据。
       host.className = "hud is-guest";
-      host.innerHTML = `<button class="hud-account" type="button" data-mm-account-toggle aria-haspopup="dialog" aria-expanded="${ui.accountOpen}"><span class="hud-avatar guest">${svg("i-user", 15)}</span><span class="hud-account-copy"><strong>未登录</strong><small>查看账号</small></span>${svg("i-chevron-right", 13)}</button>`;
+      const placeholderRow = (icon, barClass, label) => `<div class="hud-res is-placeholder"><span class="hud-res-icon ${icon}">${svg(icon === "resin" ? "i-resin" : "i-teapot", 15)}</span><div class="hud-res-main"><div class="hud-res-head"><span>${label}</span><span class="hud-res-num"><strong>—</strong></span></div><div class="bar"><span class="${barClass}" style="width:0%"></span></div></div></div>`;
+      host.innerHTML = `${guestHeader}<div class="hud-resources">${placeholderRow("resin", "bar-lav", "原粹树脂")}${placeholderRow("teapot", "bar-rose", "洞天宝钱")}</div>`;
       return;
     }
     host.className = "hud";
@@ -451,11 +460,18 @@
     const newsUrl = f.news_url || NEWS_URL;
     const coverUrl = current.link || newsUrl;
     host.innerHTML = `<div class="nc-head"><span class="news-label">官方速递</span><a class="news-all" href="${esc(newsUrl)}" target="_blank" rel="noopener noreferrer">查看全部${svg("i-arrow", 11)}</a></div><div class="nc-cover"><a class="nc-cover-link" href="${esc(coverUrl)}" target="_blank" rel="noopener noreferrer" aria-label="打开官方活动页面"><img id="mmNewsImg" src="${esc(current.url || "")}" alt="官方活动横幅"><div class="banner-shade"></div><span class="news-thumb-badge">${svg("i-spark", 10)}官方</span></a><button class="banner-nav banner-prev" type="button" data-mm-banner="prev" aria-label="上一张官方横幅" title="上一张">${svg("i-chevron-left", 16)}</button><button class="banner-nav banner-next" type="button" data-mm-banner="next" aria-label="下一张官方横幅" title="下一张">${svg("i-chevron-right", 16)}</button><div class="banner-dots" aria-label="活动横幅切换">${banners.map((_, i) => `<button class="banner-dot${i === ui.bannerIndex ? " is-active" : ""}" type="button" data-mm-banner="go" data-index="${i}" aria-label="第 ${i + 1} 张横幅"></button>`).join("")}</div><button class="banner-pause" type="button" data-mm-banner="pause" aria-label="${ui.bannerPaused ? "继续轮播" : "暂停轮播"}" title="${ui.bannerPaused ? "继续轮播" : "暂停轮播"}">${svg(ui.bannerPaused ? "i-play" : "i-pause", 11)}</button></div><div class="news-tabs" role="tablist" aria-label="官方资讯分类">${tabs.map(([key, label]) => `<button class="news-tab${ui.newsTab === key ? " is-active" : ""}" type="button" role="tab" aria-selected="${ui.newsTab === key}" data-mm-news-tab="${key}">${label}</button>`).join("")}</div><div class="news-list" role="tabpanel">${posts.map((post) => `<a class="news-item" href="${esc(post.link || newsUrl)}" target="_blank" rel="noopener noreferrer"><span class="news-title">${esc(post.title || "")}</span><span class="news-date">${esc(post.date || "")}</span></a>`).join("") || `<p class="set-hint">暂无${ui.newsTab === "activity" ? "活动" : ui.newsTab === "announce" ? "公告" : "资讯"}</p>`}</div>`;
+    // 重渲染后旧的焦点/悬停目标可能已被移除：清掉卡住的暂停状态，否则手动切换箭头后自动轮播会停住。
+    if (ui.bannerFocused && !host.contains(document.activeElement)) ui.bannerFocused = false;
+    if (ui.bannerHovered && typeof host.matches === "function" && !host.matches(":hover")) ui.bannerHovered = false;
   }
 
   function setupBannerTimer() {
-    if (ui.bannerTimer) { clearInterval(ui.bannerTimer); ui.bannerTimer = null; }
-    if (reducedMotion || ui.bannerPaused) return;
+    if (reducedMotion || ui.bannerPaused) {
+      if (ui.bannerTimer) { clearInterval(ui.bannerTimer); ui.bannerTimer = null; }
+      return;
+    }
+    // refreshAll 会被 3 秒一次的状态轮询触发；已有计时器时不要重置，否则轮播永远到不了 5.5 秒。
+    if (ui.bannerTimer) return;
     ui.bannerTimer = setInterval(() => {
       const f = feed();
       const banners = f && Array.isArray(f.banners) ? f.banners : [];
@@ -529,7 +545,7 @@
 
   function openSettings(group) {
     if (L().switchView) L().switchView("settings", { animate: false });
-    if (window.MomoSettings && typeof window.MomoSettings.openGroup === "function") window.MomoSettings.openGroup(group || "official");
+    if (window.MomoSettings && typeof window.MomoSettings.openGroup === "function") window.MomoSettings.openGroup(group || "startup");
   }
 
   function bindEvents() {
@@ -584,7 +600,7 @@
         renderNews();
         return;
       }
-      if (target.closest("#mmGearBtn")) { openSettings("official"); return; }
+      if (target.closest("#mmGearBtn")) { openSettings("startup"); return; }
       const action = target.closest("[data-mm-action]");
       if (action) {
         const name = action.getAttribute("data-mm-action");

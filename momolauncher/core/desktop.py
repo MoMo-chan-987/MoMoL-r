@@ -47,6 +47,15 @@ CLOSE_BEHAVIOR_OPTIONS: tuple[dict[str, str], ...] = (
 )
 CLOSE_BEHAVIOR_VALUES: tuple[str, ...] = tuple(item["value"] for item in CLOSE_BEHAVIOR_OPTIONS)
 
+# 检测到游戏进程已启动后，MoMoLauncher 自身窗口的行为。
+POST_LAUNCH_BEHAVIOR_DEFAULT = "minimize_to_taskbar"
+POST_LAUNCH_BEHAVIOR_OPTIONS: tuple[dict[str, str], ...] = (
+    {"value": "minimize_to_taskbar", "label": "最小化到任务栏（默认）"},
+    {"value": "minimize_to_tray", "label": "最小化到系统托盘"},
+    {"value": "stay_open", "label": "保持窗口显示"},
+)
+POST_LAUNCH_BEHAVIOR_VALUES: tuple[str, ...] = tuple(item["value"] for item in POST_LAUNCH_BEHAVIOR_OPTIONS)
+
 AUTOSTART_REG_NAME = "MoMoLauncher"
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -515,6 +524,9 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
     close_behavior = str(desktop.get("close_behavior") or "") if isinstance(desktop, Mapping) else ""
     if close_behavior not in CLOSE_BEHAVIOR_VALUES:
         close_behavior = CLOSE_BEHAVIOR_DEFAULT
+    post_launch_behavior = str(desktop.get("post_launch_behavior") or "") if isinstance(desktop, Mapping) else ""
+    if post_launch_behavior not in POST_LAUNCH_BEHAVIOR_VALUES:
+        post_launch_behavior = POST_LAUNCH_BEHAVIOR_DEFAULT
     game_path = effective_game_path(config)
     return {
         "local": bool(local),
@@ -524,6 +536,8 @@ def build_desktop_info(config: Mapping[str, Any], *, local: bool) -> dict[str, A
         "release_url": RELEASE_URL,
         "close_behavior": close_behavior,
         "close_behavior_options": [dict(item) for item in CLOSE_BEHAVIOR_OPTIONS],
+        "post_launch_behavior": post_launch_behavior,
+        "post_launch_behavior_options": [dict(item) for item in POST_LAUNCH_BEHAVIOR_OPTIONS],
         "autostart": autostart_enabled(config),
         "autostart_supported": autostart_supported(),
         "game_path": game_path,

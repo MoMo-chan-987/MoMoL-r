@@ -30,6 +30,11 @@
     if (el) el.textContent = title;
     const gallery = $("mmGalleryBtn");
     if (gallery) gallery.hidden = view !== "home";
+    // 更新入口与检测到更新后的小横幅仅属于首页，其它页面不常驻。
+    const updateBadge = $("updateBadgeBtn");
+    if (updateBadge) updateBadge.hidden = view !== "home";
+    const updateMini = $("updateMiniBanner");
+    if (updateMini) updateMini.hidden = view !== "home";
     document.body.dataset.mmView = view;
     if (drawerOpen && view !== currentView()) closeDrawer(false);
   }

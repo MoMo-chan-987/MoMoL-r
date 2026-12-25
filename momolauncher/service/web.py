@@ -625,8 +625,9 @@ class WebApp:
     def update_desktop_settings(self, payload: dict[str, Any], *, local: bool = True) -> dict[str, Any]:
         """``POST /api/desktop/settings``：仅回环客户端可调用。
 
-        支持任意子集的 ``close_behavior`` / ``autostart`` / ``game_path`` / ``exm_options``：
+        支持任意子集的 ``close_behavior`` / ``post_launch_behavior`` / ``autostart`` / ``game_path`` / ``exm_options``：
         * close_behavior 必须是三个允许值之一；
+        * post_launch_behavior 必须是 minimize_to_taskbar / minimize_to_tray / stay_open 之一；
         * autostart：仅安装版（Windows 且 frozen）可用，开启时写入 HKCU Run，关闭时删除；
         * game_path：必须是存在的 .exe，校验通过后写入 Ex_M config 的 gamepath 行（保留其它行）。
         * exm_options：``fpsvalue`` / ``ndither`` / ``hideuid`` 的任意子集，写入 Ex_M config
@@ -641,6 +642,7 @@ class WebApp:
         with self.lock:
             current = copy.deepcopy(self.config.get("desktop") or {})
         close_applied = False
+        post_launch_applied = False
         autostart_applied = False
         game_path_applied = False
         exm_options_applied = False
@@ -653,6 +655,15 @@ class WebApp:
                 raise ValueError("关闭行为取值无效")
             new_close = value
             close_applied = True
+        new_post_launch = str(current.get("post_launch_behavior") or desktoplib.POST_LAUNCH_BEHAVIOR_DEFAULT)
+        if new_post_launch not in desktoplib.POST_LAUNCH_BEHAVIOR_VALUES:
+            new_post_launch = desktoplib.POST_LAUNCH_BEHAVIOR_DEFAULT
+        if "post_launch_behavior" in payload:
+            value = str(payload.get("post_launch_behavior") or "").strip()
+            if value not in desktoplib.POST_LAUNCH_BEHAVIOR_VALUES:
+                raise ValueError("游戏启动后行为取值无效")
+            new_post_launch = value
+            post_launch_applied = True
         new_autostart = bool(current.get("autostart", False))
         if "autostart" in payload:
             new_autostart = parse_bool(payload.get("autostart"))
@@ -687,7 +698,7 @@ class WebApp:
         if "launch_backend" in payload:
             candidate = str(payload.get("launch_backend") or "").strip().lower()
             if candidate not in ("exh", "gfu"):
-                raise ValueError("启动后端只能是 ExH 或 GFU")
+                raise ValueError("启动后端只能是 Ex_M 或 GFU")
             new_launch_backend = candidate
             launch_backend_applied = True
         new_gfu_fps = int(current.get("gfu_fps", gfulib.GFU_FPS_DEFAULT) or gfulib.GFU_FPS_DEFAULT)
@@ -708,6 +719,8 @@ class WebApp:
             desktop = self.config.setdefault("desktop", {})
             if close_applied:
                 desktop["close_behavior"] = new_close
+            if post_launch_applied:
+                desktop["post_launch_behavior"] = new_post_launch
             if autostart_applied:
                 desktop["autostart"] = new_autostart
             if game_path_applied:
@@ -723,6 +736,7 @@ class WebApp:
             label
             for label, applied in (
                 ("关闭行为", close_applied),
+                ("游戏启动后行为", post_launch_applied),
                 ("开机自启", autostart_applied),
                 ("原神游戏路径", game_path_applied),
                 ("Ex_M 启动选项", exm_options_applied),
@@ -817,7 +831,7 @@ class WebApp:
         return {"ok": True, "started": True, "backend": backend, "message": "正在启动原神…"}
 
     def launch_game(self, *, local: bool = True) -> dict[str, Any]:
-        """``POST /api/desktop/launch-game``：按当前有效后端启动 ExH 或 GFU。
+        """``POST /api/desktop/launch-game``：按当前有效后端启动 Ex_M 或 GFU。
 
         无参数、独立进程（DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP）、不等待。
         只校验路径、后端 loader 与配置；测试里 mock ``subprocess.Popen``，不会真的启动游戏。
@@ -860,7 +874,7 @@ class WebApp:
         game_path = desktoplib.effective_game_path(config)
         if not game_path or not desktoplib.is_valid_game_exe(game_path):
             raise ValueError(desktoplib.GAME_PATH_UNSET_ERROR)
-        self.log(f"启动后端解析：policy revision={policy.get('revision')} action={policy.get('action')} → ExH", "desktop")
+        self.log(f"启动后端解析：policy revision={policy.get('revision')} action={policy.get('action')} → Ex_M", "desktop")
         return self._start_detached(loader, release_dir, "exh")
 
     def game_status(self) -> dict[str, Any]:

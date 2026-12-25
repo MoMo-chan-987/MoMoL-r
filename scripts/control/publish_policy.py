@@ -4,10 +4,10 @@
 
 环境变量:
   CONTROL_SIGNING_KEY   base64 编码的 Ed25519 原始 32 字节私钥（GitHub Actions Secret）
-  POLICY_OPERATION      force_gfu / restore_exh（bootstrap_normal 仅用于初始化）
+  POLICY_OPERATION      force_gfu / restore_exm（bootstrap_normal 仅用于初始化；历史 restore_exh 接受并归一为 restore_exm）
   POLICY_REASON         内部原因（审计/设置页）
   POLICY_NOTICE         可选用户通知
-  POLICY_RELEASE_VERSION restore_exh 必填；对应已发布的 GitHub Release v<version>
+  POLICY_RELEASE_VERSION restore_exm 必填；对应已发布的 GitHub Release v<version>
   GITHUB_TOKEN / GITHUB_REPOSITORY  工作流中自动提供，用于校验恢复版本是否已发布
 """
 from __future__ import annotations
@@ -29,8 +29,8 @@ if str(ROOT) not in sys.path:
 from momolauncher.core import launch_policy as lp  # noqa: E402
 from momolauncher.core.updater import normalize_version, parse_version  # noqa: E402
 
-DEFAULT_FORCE_NOTICE = "当前 ExH 与游戏版本存在兼容问题，已临时切换到备用启动器 GFU。"
-DEFAULT_RESTORE_NOTICE = "新版 ExH 已适配当前游戏版本，已切回 ExH 启动。"
+DEFAULT_FORCE_NOTICE = "Ex_M与当前游戏版本存在兼容问题，已临时切换到备用启动器GFU。"
+DEFAULT_RESTORE_NOTICE = "新版 Ex_M 已适配当前游戏版本，已切回 Ex_M 启动。"
 DEFAULT_REASON = "维护者手动发布启动策略"
 
 
@@ -38,7 +38,7 @@ def _release_is_published(version: str) -> None:
     repo = str(os.environ.get("GITHUB_REPOSITORY") or "").strip()
     token = str(os.environ.get("GITHUB_TOKEN") or "").strip()
     if not repo or not token:
-        raise SystemExit("restore_exh 需要 GITHUB_REPOSITORY 与 GITHUB_TOKEN 来校验 Release 是否存在")
+        raise SystemExit("restore_exm 需要 GITHUB_REPOSITORY 与 GITHUB_TOKEN 来校验 Release 是否存在")
     url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
     request = urllib.request.Request(
         url,
@@ -73,8 +73,10 @@ def main() -> int:
     args = parser.parse_args()
 
     operation = str(os.environ.get("POLICY_OPERATION") or "").strip()
-    if operation not in ("force_gfu", "restore_exh", "bootstrap_normal"):
-        raise SystemExit("POLICY_OPERATION 必须是 force_gfu / restore_exh")
+    if operation == "restore_exh":
+        operation = "restore_exm"
+    if operation not in ("force_gfu", "restore_exm", "bootstrap_normal"):
+        raise SystemExit("POLICY_OPERATION 必须是 force_gfu / restore_exm")
     reason = str(os.environ.get("POLICY_REASON") or DEFAULT_REASON).strip()[:300] or DEFAULT_REASON
     notice = str(os.environ.get("POLICY_NOTICE") or "").strip()[:300]
     version = str(os.environ.get("POLICY_RELEASE_VERSION") or "").strip()
@@ -108,7 +110,7 @@ def main() -> int:
             ]
         else:
             if not version:
-                raise SystemExit("restore_exh 必须填写 release_version")
+                raise SystemExit("restore_exm 必须填写 release_version")
             try:
                 normalized_version = normalize_version(version)
                 parse_version(normalized_version)
@@ -117,12 +119,12 @@ def main() -> int:
             _release_is_published(normalized_version)
             old_force = [rule for rule in current.get("rules") or [] if rule.get("action") == "force_gfu"]
             if not old_force:
-                raise SystemExit("当前策略没有 force_gfu 规则，无需执行 restore_exh")
+                raise SystemExit("当前策略没有 force_gfu 规则，无需执行 restore_exm")
             rules = [
                 {
                     "id": f"restore-{normalized_version}-{revision}",
                     "match": {"min_app_version": normalized_version},
-                    "action": "restore_exh",
+                    "action": "restore_exm",
                     "reason": reason,
                     "notice": notice or DEFAULT_RESTORE_NOTICE,
                 },

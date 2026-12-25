@@ -30,7 +30,8 @@ MAX_POLICY_BYTES = 64 * 1024
 MAX_RULES = 32
 MAX_TEXT_LENGTH = 300
 MAX_ID_LENGTH = 80
-ACTIONS = ("force_gfu", "restore_exh")
+RESTORE_ACTIONS = ("restore_exm", "restore_exh")
+ACTIONS = ("force_gfu", *RESTORE_ACTIONS)
 BACKENDS = ("exh", "gfu")
 
 
@@ -135,8 +136,8 @@ def validate_policy_payload(payload: Any) -> dict[str, Any]:
         max_v = _check_version(match["max_app_version"], field="max_app_version") if "max_app_version" in match else None
         if min_v is not None and max_v is not None and parse_version(min_v) > parse_version(max_v):
             raise LaunchPolicyError("启动策略规则版本区间无效")
-        if action == "restore_exh" and min_v is None:
-            raise LaunchPolicyError("restore_exh 规则必须带 min_app_version")
+        if action in RESTORE_ACTIONS and min_v is None:
+            raise LaunchPolicyError("restore_exm 规则必须带 min_app_version")
         _clean_text(rule.get("reason"), field="reason")
         _clean_text(rule.get("notice"), field="notice")
     return dict(payload)
@@ -270,7 +271,7 @@ def resolve_launch_policy(
             "notice_key": f"{revision}:{rule['id']}",
         }
     )
-    if rule["action"] == "restore_exh":
+    if rule["action"] in RESTORE_ACTIONS:
         return base
     # force_gfu
     base["forced"] = True

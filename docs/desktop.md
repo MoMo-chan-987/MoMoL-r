@@ -1,6 +1,6 @@
 # MoMoLauncher 桌面版说明
 
-> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12252`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。从 12242 起不再提供独立浏览器 Web UI；桌面窗口的内嵌本地界面与 CLI 保留，详见 §1.1 与 §2。
+> 本文面向使用、排查和维护 MoMoLauncher 桌面版的用户与开发者。当前版本 `12253`，仅支持 Windows 11 x64。安装包未做代码签名，首次运行可能触发 SmartScreen；内置的 `Ex_M` 是第三方未签名程序，详见 §5 与 §8。账号数据只保存在本机、不会上传 GitHub；防泄漏机制与每次发版检查见 [privacy.md](privacy.md)。从 12242 起不再提供独立浏览器 Web UI；桌面窗口的内嵌本地界面与 CLI 保留，详见 §1.1 与 §2。
 
 ## 0. 当前界面（2026-12 UI 重构，Gate B/C）
 
@@ -51,6 +51,15 @@ MoMoLauncher 是 [MiyoQian](https://github.com/MoMo-chan-987/MiyoQian) 的独立
 - **窗口**：首次启动外框与官方启动器实测一致（1295×727；官方客户区 1280×720，自绘边框）；保留系统原生标题栏，MoMoLauncher 客户区约 1280×690，并启用高度 ≤760 的紧凑首页排布。
 - **官方速递跳转**：横幅预览图是官方活动页链接（后端读取官方 `image.link`，只保留官方 https 地址），点击通过系统浏览器打开；箭头、圆点、暂停按钮浮在链接之上不误触；旧缓存缺 `link` 时自动刷新。
 - **更新**：安装版从 12241 起支持一键更新；发布新的公开 Release（含安装包与 `SHA256SUMS.txt`）后，旧安装版（>12240）可一键更新到 12252；12240 及更早版本需手动安装一次。
+
+### 1.3 12253 变更要点
+
+- **启动选项**：设置 →「启动与游戏」将启动后端改为统一的「启动选项」（Ex_M / GFU），只显示所选启动器的启动选项；GFU 帧率归入 GFU 选项。全部界面与文档文案更正为 `Ex_M`。
+- **启动后行为**：新增「游戏启动后」选择：最小化到任务栏（默认）/ 最小化到系统托盘 / 保持窗口显示；对 Ex_M 与 GFU 均生效。设置页默认进入「启动与游戏」，修正「正在读取启动选项…」提示不消失的问题。
+- **未保存提醒**：在设置内切换选项卡，或从设置切换到其它主页面时，如检测到启动/窗口设置尚未保存，会弹窗提供「全部应用」「放弃更改」「取消」；「全部应用」一次保存全部已修改的启动与窗口设置。后台轮询不再覆盖正在编辑但未保存的输入。
+- **云控通知**：强制通知改为「插件降级提醒」，恢复通知改为「插件已恢复兼容」，大标题改为警告琥珀色，副标题改为白色；移除通知弹窗左下角说明及「仍使用 Ex_M（我已知晓风险）」按钮（设置页云控状态中的手动例外入口保留）。恢复通知只对真正经历过 `force_gfu` 的客户端显示，新装或未经历降级直接升级的客户端首次运行不再弹出。
+- **首页**：官方速递点击切换箭头后自动轮播恢复；首页刷新便笺时若需要人工验证，可直接在首页弹出验证窗口；更新入口仅在首页常驻并与背景图图标左右互换，检测到更新时显示小横幅；未登录 HUD 在启动准备阶段保持紧凑胶囊，点击「稍后设置」后切换为与已登录一致的完整 HUD（资源值为占位 `—`）。
+- **更新**：安装版可从 12252 一键更新到 12253（下载安装包与 `SHA256SUMS.txt` 并校验）；12240 及更早版本需手动安装一次。
 
 ## 2. 运行模式与入口
 
@@ -140,6 +149,8 @@ main.py
 
 注意：选择「最小化到任务栏/托盘」时程序仍在运行，每日调度会继续；要完全停止请退出（托盘「退出 MoMoLauncher」或把关闭行为设为 `exit` 后关闭窗口）。从托盘退出不依赖关闭行为设置。
 
+游戏启动后的启动器行为由 `desktop.post_launch_behavior` 控制（设置 → 启动与游戏 →「启动选项」中的「游戏启动后」；默认 `minimize_to_taskbar`）：`minimize_to_taskbar` 最小化到任务栏、`minimize_to_tray` 最小化并隐藏到系统托盘、`stay_open` 保持窗口显示。该设置只影响检测到游戏进程后的窗口处理，不改变关闭窗口时的行为和调度。
+
 ### 3.4 单实例与唤醒
 
 - 使用 Windows 命名互斥量 `Local\MoMoLauncher.SingleInstance`；首个实例成为主实例，并在 `127.0.0.1` 的随机端口上启动一个仅用于 IPC 的小型 TCP 服务。
@@ -182,7 +193,7 @@ main.py
 - **Ex_M 启动选项**（`#desktopExmOptions`）：`#desktopExmFps` 帧率上限 `fpsvalue`（界面校验 1–1000 的整数，建议按显示器刷新率填写 60/120/144/240；具体生效范围以随包 Ex_M 版本为准）、`#desktopExmNdither` 去除虚化 `ndither`（1 = 完全去除虚化，0 = 保留默认虚化）、`#desktopExmHideuid` 隐藏 UID `hideuid`（1 = 隐藏 UID，0 = 显示）。保存时写入 Ex_M 的 `Release/config`，下次通过「启动【数据删除】」启动时生效。`exm_config_available=false`（未找到 `Release/config` 或 Ex_M）时整组禁用；配置存在但某个键缺失或值非法时，该字段显示为空/未勾选，仍可按项填写保存。详见 §4.2 与 §5；
 - **状态与操作**：显示 Ex_M 是否可用、保存/重新读取按钮；`local=false` 时输入禁用并提示仅本机可修改（服务只接受回环请求，详见 §4.6）；错误直接显示 API 返回的信息。
 
-首页右下 CTA（`#launchGameBtn`，`#launchGameLabel`）的状态：`local=false` 禁用并显示「仅本机可启动」；`exm_available=false` →「检查启动环境」；`game_path_valid=false` →「设置【数据删除】路径」；后两者点击进入设置「启动与游戏」；就绪显示「启动【数据删除】」，启动中显示「启动中…」。点击后 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后调用桌面壳 JS API `minimize_window()` 自动把窗口最小化到任务栏（不改关闭行为、不停止调度；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试普通 `Popen`，遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")`，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
+首页右下 CTA（`#launchGameBtn`，`#launchGameLabel`）的状态：`local=false` 禁用并显示「仅本机可启动」；`exm_available=false` →「检查启动环境」；`game_path_valid=false` →「设置【数据删除】路径」；后两者点击进入设置「启动与游戏」；就绪显示「启动【数据删除】」，启动中显示「启动中…」。点击后 `POST /api/desktop/launch-game`，成功后提示「正在启动【数据删除】…」。桌面窗口随后每 1.2 秒轮询 `GET /api/desktop/game-status`（后端用 `tasklist` 检测游戏进程）；检测到游戏已启动后按 `desktop.post_launch_behavior` 调用桌面壳 JS API `minimize_window()`（最小化到任务栏/系统托盘）或保持窗口显示（不改关闭行为、不停止调度；最多等待 180 秒）。`loader.release.exe` 清单要求管理员权限：后端先尝试普通 `Popen`，遇到 `WinError 740` 时回退到 `ShellExecuteW("runas")`，由 Windows 弹出 UAC 授权；选择「是」后继续启动，取消时 API 返回 400（提示已在 UAC 中取消或未获授权）。
 
 ### 4.1 `GET /api/desktop/info`
 
@@ -200,6 +211,12 @@ main.py
     {"value": "minimize_to_taskbar", "label": "最小化到任务栏（默认）"},
     {"value": "minimize_to_tray", "label": "最小化到系统托盘"},
     {"value": "exit", "label": "直接退出程序"}
+  ],
+  "post_launch_behavior": "minimize_to_taskbar",
+  "post_launch_behavior_options": [
+    {"value": "minimize_to_taskbar", "label": "最小化到任务栏（默认）"},
+    {"value": "minimize_to_tray", "label": "最小化到系统托盘"},
+    {"value": "stay_open", "label": "保持窗口显示"}
   ],
   "autostart": false,
   "autostart_supported": true,
@@ -259,7 +276,7 @@ main.py
 {"running": true, "processes": ["GameProcess.exe"]}
 ```
 
-后端读取 Windows `tasklist /FO CSV /NH`，仅匹配游戏进程映像名（不区分大小写）；无匹配或检测失败返回 `{"running": false, "processes": []}`。`running=true` 时，桌面窗口前端调用 `window.pywebview.api.minimize_window()` → 桌面壳 `DesktopApp.minimize_after_game_start()` → 最小化到任务栏并记录「检测到【数据删除】进程已启动，自动最小化窗口到任务栏」。`minimize_window` 由桌面壳通过 pywebview 的 JS API 暴露，只有桌面窗口内嵌界面会轮询并自动最小化。检测轮询最多 180 秒；再次点击启动会重置轮询。
+后端读取 Windows `tasklist /FO CSV /NH`，仅匹配游戏进程映像名（不区分大小写）；无匹配或检测失败返回 `{"running": false, "processes": []}`。`running=true` 时，桌面窗口前端根据 `desktop.post_launch_behavior` 处理窗口：`stay_open` 只提示并保持窗口显示；其余调用 `window.pywebview.api.minimize_window()` → 桌面壳 `DesktopApp.minimize_after_game_start()` → 按设置为最小化到任务栏或隐藏到系统托盘，并记录对应日志。`minimize_window` 由桌面壳通过 pywebview 的 JS API 暴露，只有桌面窗口内嵌界面会轮询并按设置处理窗口。检测轮询最多 180 秒；再次点击启动会重置轮询。
 
 ### 4.5 今日任务与社区任务人工验证
 
@@ -305,14 +322,14 @@ Ex_M 是随安装包/Release 附带的第三方【数据删除】启动辅助程
 
 ### 5.1 GFU 备用启动后端与云控策略
 
-除 ExH（Ex_M）外，安装包还携带自包含 GFU（`gfu/unlockfps_nc.exe`，上游 v3.6.1，MIT License；不依赖用户预装 .NET）。设置 →「启动与游戏」新增「启动后端」：默认 `ExH`，可手动选择 `GFU（备用）`；GFU 另有独立 `gfu_fps`（1–1000，默认 120），不复用 ExH 的 `fpsvalue`。GFU 模式下 `ndither` / `hideuid` 禁用并标明仅 ExH 支持，原 ExH 配置不变。GFU 启动由 `POST /api/desktop/launch-game` 先原子写入 `gfu/fps_config.json`（`GamePath`、`AutoStart=true`、`FPSTarget=gfu_fps`，保留其它字段），再以管理员方式启动 `gfu/unlockfps_nc.exe`，由 GFU 的 `AutoStart` 拉起游戏；复用既有 game-status 轮询与最小化逻辑。GFU 缺失或启动失败不回退到 ExH，界面显示原因并让用户重试或手动选择 ExH。
+除 Ex_M（Ex_M）外，安装包还携带自包含 GFU（`gfu/unlockfps_nc.exe`，上游 v3.6.1，MIT License；不依赖用户预装 .NET）。设置 →「启动与游戏」新增「启动后端」：默认 `Ex_M`，可手动选择 `GFU（备用）`；GFU 另有独立 `gfu_fps`（1–1000，默认 120），不复用 Ex_M 的 `fpsvalue`。GFU 模式下 `ndither` / `hideuid` 禁用并标明仅 Ex_M 支持，原 Ex_M 配置不变。GFU 启动由 `POST /api/desktop/launch-game` 先原子写入 `gfu/fps_config.json`（`GamePath`、`AutoStart=true`、`FPSTarget=gfu_fps`，保留其它字段），再以管理员方式启动 `gfu/unlockfps_nc.exe`，由 GFU 的 `AutoStart` 拉起游戏；复用既有 game-status 轮询与最小化逻辑。GFU 缺失或启动失败不回退到 Ex_M，界面显示原因并让用户重试或手动选择 Ex_M。
 
-云控只切换随包后端：启动时及约每 30 分钟读取 `control` 分支的 Ed25519 签名策略；默认偏好 ExH，`force_gfu` 规则覆盖全部受控版本；用户可在醒目风险提示后保留当前 revision 的 ExH 例外；`restore_exh` 规则按 `min_app_version` 只让已更新到新版的客户端回到各自手动偏好（手动 GFU 仍为 GFU），未更新客户端继续 GFU；离线保留 last-known-good，策略不自动过期。`desktop.gfu_fps` 与 `desktop.launch_backend` 只能通过 `/api/desktop/settings` 修改。完整策略格式、签名、GitHub Actions 发布步骤与故障处理见 [launch-policy.md](launch-policy.md)。当前最新版本的云控能力从含本功能的新版开始，之前版本不响应。
+云控只切换随包后端：启动时及约每 30 分钟读取 `control` 分支的 Ed25519 签名策略；默认偏好 Ex_M，`force_gfu` 规则覆盖全部受控版本；启动通知弹窗只保留“知道了”，用户仍可在设置页云控状态中保留当前 revision 的 Ex_M 例外；`restore_exm` 规则按 `min_app_version` 只让已更新到新版的客户端回到各自手动偏好（手动 GFU 仍为 GFU），未更新客户端继续 GFU；离线保留 last-known-good，策略不自动过期。`desktop.gfu_fps` 与 `desktop.launch_backend` 只能通过 `/api/desktop/settings` 修改。完整策略格式、签名、GitHub Actions 发布步骤与故障处理见 [launch-policy.md](launch-policy.md)。当前最新版本的云控能力从含本功能的新版开始，之前版本不响应。
 
 ## 6. 更新机制（Release 检查 + 安装版一键更新）
 
 - 更新源固定为公开仓库 `MoMo-chan-987/MoMoL-r` 的 GitHub Releases：`https://api.github.com/repos/MoMo-chan-987/MoMoL-r/releases/latest`，请求头 `User-Agent: MoMoLauncher-Updater`、`Accept: application/vnd.github+json`，超时 10 秒（连接 5 秒）；不读取 draft/prerelease。GitHub API 不可用（403/429 等）时回退读取公开 `releases.atom`；Atom 不提供资产列表，但按本项目固定的 `v<版本>`/`MoMoLauncher-Setup-<版本>.exe`/`SHA256SUMS.txt` 命名约定补出同一 Release 的下载与校验地址，因此限流时仍可一键更新（实际资产缺失时下载失败并转手动下载）。
-- 版本取 `momolauncher.__version__`（当前 `12252`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12242`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
+- 版本取 `momolauncher.__version__`（当前 `12253`），采用日期式编号「月日 + 当日修订序号」：`12241`、`12242`…（`tag_name` 为 `v12242`）；`has_update = latest > current`，同时兼容旧式 `vMAJOR.MINOR.PATCH` 语义版本。跨年时为保持单调，可改用 7 位 `YYMMDD + 序号` 写法（例如 `2701010`），解析器已支持 5–7 位纯数字版本。Release 的 `tag_name`/`name` 用来识别版本，`body` 取纯文本前 1500 字符，`assets` 优先选择文件名含 `setup`/`installer`/`安装` 的 `.exe`，否则任一 `.exe`，再否则回落到 `html_url`/Release 页；同时从 assets 中识别 `SHA256SUMS.txt` 得到 `checksum_url`（没有则为空）。
 - `GET /api/update/status` 返回 `local`、`status`、`message`、`last_error`、`next_check_at`、`config`、`check`（含 `has_update/current/latest/release_name/published_at/html_url/release_url/download_url/checksum_url/notes/published`）、`install_supported` 与 `install`（`status/latest/progress/downloaded/total/message/error`，字节单位）。`POST /api/update/check` 执行检查并返回 `{ok:true,...status}`；`POST /api/update/apply` 仍是只读的手动下载指引。
 - **安装版一键更新**（`install_supported=true` 当且仅当冻结版且 exe 目录有 `unins000.exe`；源码/非安装版为 false）：前端仅在 `has_update && install_supported && download_url` 为 `.exe 且 checksum_url 非空时显示「一键更新到 v…」，并保留「前往下载」。
   1. `POST /api/update/install`（body `{}`，**仅本机回环可调用**）读取最近一次 `check`，立即返回 `{ok:true,...install}` 并后台执行；已有更新进行中返回 409，无新版本/非安装版/缺校验/地址不合法返回 400；`GET /api/update/install-status` 供约 700ms 轮询。
@@ -365,10 +382,10 @@ uv run python packaging/build_windows.py --skip-exe
 
 ### 7.4 发布流程（当前为手动）
 
-1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12252`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
+1. 确认版本号一致：`pyproject.toml` 的 `version`、`momolauncher/__init__.py` 的 `__version__`、`installer/MoMoLauncher.iss` 的 `MyAppVersion`/`VersionInfoVersion`、`packaging/version_info.txt` 与 `packaging/install-info.txt`。当前为 `12253`，安装包文件名由 `pyproject.toml` 的 `version` 拼出；
 2. 运行测试（§7.1）并清理/确认不提交 `ex_m/`、`config.yaml`、`data/`、`logs/`、`release/` 等；
 3. 执行 `uv run python packaging/build_windows.py`，核对 `release/MoMoLauncher-Setup-<version>.exe` 与 `release/SHA256SUMS.txt`；
-4. 提交版本改动，创建并推送 tag（例如 `v12252`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
+4. 提交版本改动，创建并推送 tag（例如 `v12253`）；在 GitHub 上创建对应**新的**公开 Release，上传安装包与 `SHA256SUMS.txt`（两者缺一不可：安装版一键更新需要 `SHA256SUMS.txt`），填写更新说明（Release body 的前 1500 字符会显示在应用更新面板）；**不要删除或覆盖旧 Release**（从 `v12240` 起保留历史版本），也不要在同一版本上反复替换资产；
 5. 应用内更新检查读取 `/releases/latest`；发布后打开「版本更新」面板或运行 `update --check` 验证。安装版从 `12241` 起可在面板点「一键更新」；首个 `12240 → 12241` 需手动覆盖安装；
 6. 发布前运行 `privacy_guard.py --release`；上传后核对公开资产只含安装包与 `SHA256SUMS.txt`、哈希一致。旧的 Docker/GHCR/GitHub Actions 部署与自更新不参与本桌面版的发布链路。
 

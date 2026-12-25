@@ -39,15 +39,15 @@ def make_payload(rules=None, revision=1):
             {
                 "id": "restore-12252",
                 "match": {"min_app_version": "12252"},
-                "action": "restore_exh",
-                "reason": "新版 ExH 已适配",
-                "notice": "已切回 ExH",
+                "action": "restore_exm",
+                "reason": "新版 Ex_M 已适配",
+                "notice": "已切回 Ex_M",
             },
             {
                 "id": "force-old",
                 "match": {"max_app_version": "12251"},
                 "action": "force_gfu",
-                "reason": "旧 ExH 不兼容",
+                "reason": "旧 Ex_M 不兼容",
                 "notice": "已切换到 GFU",
             },
         ],
@@ -99,7 +99,7 @@ class EnvelopeTests(unittest.TestCase):
     def test_schema_rules_validation(self):
         bad = [
             make_payload([{"id": "x", "match": {}, "action": "download", "reason": "r", "notice": "n"}]),
-            make_payload([{"id": "x", "match": {}, "action": "restore_exh", "reason": "r", "notice": "n"}]),
+            make_payload([{"id": "x", "match": {}, "action": "restore_exm", "reason": "r", "notice": "n"}]),
             make_payload([{"id": "x", "match": {"min_app_version": "12252", "max_app_version": "12251"}, "action": "force_gfu", "reason": "r", "notice": "n"}]),
             make_payload([{"id": "x", "match": {}, "action": "force_gfu", "reason": "r", "notice": "n"}, {"id": "x", "match": {}, "action": "force_gfu", "reason": "r", "notice": "n"}]),
             {**make_payload(), "revision": 0},
@@ -116,16 +116,29 @@ class ResolutionTests(unittest.TestCase):
         old = lp.resolve_launch_policy(payload=payload, app_version="12251", preference="exh")
         new = lp.resolve_launch_policy(payload=payload, app_version="12252", preference="exh")
         self.assertEqual((old["action"], old["effective_backend"], old["forced"]), ("force_gfu", "gfu", True))
-        self.assertEqual((new["action"], new["effective_backend"], new["forced"]), ("restore_exh", "exh", False))
+        self.assertEqual((new["action"], new["effective_backend"], new["forced"]), ("restore_exm", "exh", False))
         self.assertEqual(old["notice_key"], "4:force-old")
         self.assertEqual(new["notice_key"], "4:restore-12252")
         self.assertNotEqual(old["notice_key"], new["notice_key"])
+
+    def test_legacy_restore_exh_alias_still_resolves(self):
+        payload = make_payload(revision=3, rules=[
+            {"id": "legacy-restore", "match": {"min_app_version": "12252"}, "action": "restore_exh", "reason": "legacy", "notice": "legacy restore"},
+            {"id": "legacy-force", "match": {}, "action": "force_gfu", "reason": "legacy", "notice": "legacy force"},
+        ])
+        lp.validate_policy_payload(payload)
+        r = lp.resolve_launch_policy(payload=payload, app_version="12252", preference="exh")
+        self.assertEqual(r["effective_backend"], "exh")
+        self.assertFalse(r["forced"])
+        self.assertEqual(r["action"], "restore_exh")
+        old = lp.resolve_launch_policy(payload=payload, app_version="12251", preference="exh")
+        self.assertEqual(old["effective_backend"], "gfu")
 
     def test_restore_respects_manual_gfu_preference(self):
         payload = make_payload()
         r = lp.resolve_launch_policy(payload=payload, app_version="12252", preference="gfu")
         self.assertEqual(r["effective_backend"], "gfu")
-        self.assertEqual(r["action"], "restore_exh")
+        self.assertEqual(r["action"], "restore_exm")
 
     def test_force_override_is_scoped_to_revision_and_rule(self):
         payload = make_payload(revision=5)

@@ -82,6 +82,9 @@ class LaunchPolicyService:
         self._override_revision: int | None = None
         self._override_rule_id: str = ""
         self._seen_notices: list[str] = []
+        # 是否真的经历过 force_gfu（直到恢复通知被确认才清除）；用于避免新装/升级用户第一次运行
+        # 在没有实际降级经历时看到“插件已恢复兼容”。
+        self._forced_since_restore: bool = False
         self._load_state()
 
     # ------------------------------------------------------------------
@@ -122,6 +125,10 @@ class LaunchPolicyService:
         seen = loaded.get("seen_notices")
         if isinstance(seen, list):
             self._seen_notices = [str(item) for item in seen if isinstance(item, str)][-50:]
+        self._forced_since_restore = loaded.get("forced_since_restore") is True
+        # 旧状态没有该字段：如果最后有效策略仍是 force_gfu，说明这台客户端确实经历过强制，
+        # 补记标记，之后收到恢复策略时仍会正常提示。
+        self._sync_forced_marker()
 
     def _save_state(self) -> None:
         path = self._state_path()
@@ -135,6 +142,7 @@ class LaunchPolicyService:
             "override_revision": self._override_revision,
             "override_rule_id": self._override_rule_id,
             "seen_notices": list(self._seen_notices),
+            "forced_since_restore": bool(self._forced_since_restore),
         }
         raw = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
         fd, temp_name = tempfile.mkstemp(prefix=".launch-policy-", suffix=".tmp", dir=str(path.parent))
@@ -167,6 +175,7 @@ class LaunchPolicyService:
             override_rule = self._override_rule_id
             last_error = self._last_error
             last_checked_at = self._last_checked_at
+            forced_since_restore = self._forced_since_restore
         resolution = core.resolve_launch_policy(
             payload=payload,
             app_version=get_current_version(),
@@ -180,6 +189,9 @@ class LaunchPolicyService:
             status = "stale"
         else:
             status = "fresh"
+        restore_notice_armed = (
+            resolution.get("action") not in core.RESTORE_ACTIONS or forced_since_restore
+        )
         resolution.update(
             {
                 "status": status,
@@ -187,12 +199,25 @@ class LaunchPolicyService:
                 "last_checked_at": last_checked_at,
                 "last_error": last_error,
                 "notice_unseen": bool(
-                    resolution.get("notice_key") and resolution["notice_key"] not in self._seen_notices
+                    resolution.get("notice_key")
+                    and resolution["notice_key"] not in self._seen_notices
+                    and restore_notice_armed
                 ),
                 "source_url": core.POLICY_URL,
             }
         )
         return resolution
+
+    def _sync_forced_marker(self, *, persist: bool = True) -> None:
+        """命中 force_gfu 时记录“经历过强制”；不会自动清除，直到恢复通知被确认。"""
+
+        if self._valid_payload is None or self._forced_since_restore:
+            return
+        if self._resolution().get("action") != "force_gfu":
+            return
+        self._forced_since_restore = True
+        if persist:
+            self._save_state()
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -235,8 +260,20 @@ class LaunchPolicyService:
         if not key or len(key) > 200:
             raise LaunchPolicyError("通知标识无效")
         with self._lock:
+            changed = False
             if key not in self._seen_notices:
                 self._seen_notices.append(key)
+                changed = True
+            resolution = self._resolution()
+            if (
+                resolution.get("action") in core.RESTORE_ACTIONS
+                and key == str(resolution.get("notice_key") or "")
+                and self._forced_since_restore
+            ):
+                # 恢复通知已被用户确认，清除“经历过强制”标记；以后没有新的 force 就保持安静。
+                self._forced_since_restore = False
+                changed = True
+            if changed:
                 self._seen_notices = self._seen_notices[-50:]
                 self._save_state()
             return self._resolution()
@@ -308,6 +345,8 @@ class LaunchPolicyService:
                 self._etag = etag
                 self._last_checked_at = now_iso
                 self._last_error = ""
+                # 当前生效规则若为 force_gfu，则记录实际经历；persist=False 由下面统一落盘。
+                self._sync_forced_marker(persist=False)
                 self._save_state()
         except Exception as exc:  # noqa: BLE001 - 拉取/校验失败不能影响 UI 与启动
             with self._lock:

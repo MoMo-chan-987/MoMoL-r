@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 
 from .. import constants as c
-from .desktop import CLOSE_BEHAVIOR_DEFAULT, CLOSE_BEHAVIOR_VALUES
+from .desktop import CLOSE_BEHAVIOR_DEFAULT, CLOSE_BEHAVIOR_VALUES, POST_LAUNCH_BEHAVIOR_DEFAULT, POST_LAUNCH_BEHAVIOR_VALUES
 from .device import normalize_device
 
 SENSITIVE_ACCOUNT_FIELDS = ("cookie", "stuid", "stoken", "mid")
@@ -59,6 +59,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 桌面版设置：只通过 /api/desktop/settings 修改；关闭行为、安装版开机自启、原神游戏路径
     "desktop": {
         "close_behavior": CLOSE_BEHAVIOR_DEFAULT,
+        "post_launch_behavior": POST_LAUNCH_BEHAVIOR_DEFAULT,
         "autostart": False,
         "game_path": "",
         "launch_backend": "exh",
@@ -156,8 +157,10 @@ def normalize_config(config: dict[str, Any]) -> None:
             gfu_fps = 120
     except (TypeError, ValueError):
         gfu_fps = 120
+    post_launch_behavior = str(desktop.get("post_launch_behavior") or "").strip()
     config["desktop"] = {
         "close_behavior": close_behavior if close_behavior in CLOSE_BEHAVIOR_VALUES else CLOSE_BEHAVIOR_DEFAULT,
+        "post_launch_behavior": post_launch_behavior if post_launch_behavior in POST_LAUNCH_BEHAVIOR_VALUES else POST_LAUNCH_BEHAVIOR_DEFAULT,
         "autostart": parse_bool(desktop.get("autostart", False)),
         "game_path": str(desktop.get("game_path") or "").strip(),
         "launch_backend": launch_backend,

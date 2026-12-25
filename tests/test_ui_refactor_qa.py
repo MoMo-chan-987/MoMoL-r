@@ -258,15 +258,106 @@ class NewShellStaticTests(unittest.TestCase):
             "/api/launch-policy/check",
             "/api/launch-policy/override",
             "/api/launch-policy/notice/ack",
-            "/api/desktop/settings",
             'action: "use_exh"',
-            "仍使用 ExH（我已知晓风险）",
         ):
             self.assertIn(needle, policy)
+        self.assertIn("仍使用 Ex_M（我已知晓风险）", self.html)
+        for needle in ("插件降级提醒", "插件已恢复兼容", "云控策略已生效", "云控策略已恢复", "知道了"):
+            self.assertIn(needle, policy)
+        self.assertNotIn("launchPolicyModalOverride", policy)
+        self.assertNotIn("云控只切换随包的", policy)
+        self.assertIn(".launch-policy-dialog .dialog-head h2 { color: #FFB454; }", self.css)
+        self.assertIn(".launch-policy-dialog #launchPolicyModalSub { color: var(--text-1); }", self.css)
         self.assertIn('<script src="/launch_policy.js"></script>', self.html)
         self.assertIn(".launch-policy-banner", self.css)
         self.assertIn(".launch-policy-modal", self.css)
         self.assertIn('"launch_policy.js"', (ROOT / "momolauncher" / "service" / "web.py").read_text(encoding="utf-8"))
+
+    def test_settings_defaults_to_startup_and_post_launch_loading_text_updates(self):
+        settings = _read("settings.js")
+        home = _read("home.js")
+        policy = _read("launch_policy.js")
+        self.assertIn('let activeGroup = "startup";', settings)
+        self.assertIn('openGroup(button.getAttribute("data-mm-settings-group") || "startup")', settings)
+        self.assertIn("applyGroup(activeGroup)", settings)
+        self.assertIn('openSettings("startup")', home)
+        self.assertIn('group || "startup"', home)
+        startup_button = self.html[self.html.index('data-mm-settings-group="startup"') - 80:self.html.index('data-mm-settings-group="startup"')]
+        self.assertIn("is-active", startup_button)
+        self.assertIn('<section class="settings-group" data-mm-group="startup">', self.html)
+        self.assertIn('<section class="settings-group" data-mm-group="official" hidden>', self.html)
+        self.assertIn('const backendStatus = $("desktopLaunchBackendStatus")', policy)
+        self.assertIn("选择启动器和游戏启动后行为，点击「保存启动设置」生效。", policy)
+
+    def test_unsaved_settings_guard_offers_apply_all_and_covers_tab_and_view_switches(self):
+        app = _read("app.js")
+        settings = _read("settings.js")
+        policy = _read("launch_policy.js")
+        for needle in (
+            "function hasUnsavedDesktopChanges()",
+            "function guardUnsavedDesktopChanges()",
+            "function ensureUnsavedSettingsDialog()",
+            "全部应用",
+            "放弃更改",
+            "有未保存的设置更改",
+            "unsavedSettingsDialogPromise",
+            "hasUnsavedDesktopChanges: boolean",
+        ):
+            if needle == "hasUnsavedDesktopChanges: boolean":
+                continue
+            self.assertIn(needle, app, f"未保存提醒缺少 {needle}")
+        self.assertIn("hasUnsavedDesktopChanges,", app)
+        switch_start = app.index("function switchView(")
+        switch = app[switch_start:app.index("function ", switch_start + 1)]
+        self.assertIn("!skipUnsavedGuard && targetView !== activeView && hasUnsavedDesktopChanges()", switch)
+        self.assertIn("guardUnsavedDesktopChanges().then", switch)
+        self.assertIn("guardUnsavedDesktopChanges", settings)
+        self.assertIn("await L().guardUnsavedDesktopChanges()", settings)
+        self.assertIn("return await saveDesktopSettings();", app)
+        self.assertIn("hasPendingEdits", policy)
+        self.assertIn(".unsaved-settings-dialog-layer", self.css)
+
+    def test_guest_hud_compact_during_onboarding_then_full_after_dismiss(self):
+        self.assertNotIn(".hud.is-guest { width: auto", self.css)
+        self.assertIn(".left-stack .hud { align-self: stretch; }", self.css)
+        self.assertIn(".hud.is-guest.is-guest-compact { width: auto; padding: 5px; border-radius: 999px; }", self.css)
+        self.assertIn(".left-stack .hud.is-guest.is-guest-compact { align-self: flex-end; }", self.css)
+        home = _read("home.js")
+        self.assertIn('host.className = "hud is-guest is-guest-compact";', home)
+        self.assertIn('host.className = "hud is-guest";', home)
+        guest = home[home.index("if (!account) {"):home.index("host.className = \"hud\";")]
+        self.assertIn('readStore(ONBOARDING_KEY) !== "1"', guest)
+        self.assertIn("hud-resources", guest)
+        self.assertIn("hud-res is-placeholder", guest)
+        self.assertIn("原粹树脂", guest)
+        self.assertIn("洞天宝钱", guest)
+        self.assertIn("未登录", guest)
+
+    def test_update_entry_is_always_visible_swapped_with_background_and_has_mini_banner(self):
+        self.assertLess(self.html.index('id="updateBadgeBtn"'), self.html.index('id="mmGalleryBtn"'))
+        badge = self.html[self.html.index('id="updateBadgeBtn"') - 70:self.html.index('id="updateBadgeBtn"') + 30]
+        self.assertNotIn("is-hidden", badge)
+        self.assertIn('id="updateMiniBanner"', self.html)
+        self.assertIn('data-update-action="open"', self.html)
+        self.assertIn('data-update-action="dismiss-banner"', self.html)
+        self.assertIn('.update-badge-btn.has-update .update-dot', self.css)
+        self.assertIn('.update-mini-banner', self.css)
+        app = _read("app.js")
+        self.assertIn('badgeBtn.classList.toggle("has-update", hasUpdate)', app)
+        self.assertNotIn('badgeBtn.classList.toggle("is-hidden", !hasUpdate)', app)
+        self.assertIn('const miniBanner = $("updateMiniBanner")', app)
+        self.assertIn("updateReminderBanner();\n}", self.js)
+
+    def test_home_refresh_can_verify_on_home_and_banner_focus_recovers(self):
+        app = _read("app.js")
+        self.assertIn("function noteViewCanAutoVerify()", app)
+        self.assertIn('activeView === NOTE_VIEW || activeView === "home"', app)
+        self.assertIn("if (autoVerify) maybeAutoVerifyNote();", app)
+        self.assertNotIn('if (activeView !== NOTE_VIEW || noteLoading || noteVerifying || !noteData) return;', app)
+        self.assertIn("noteLastVerifySignature = \"\";\n        maybeAutoVerifyNote();", app)
+        home = _read("home.js")
+        self.assertIn("if (ui.bannerFocused && !host.contains(document.activeElement)) ui.bannerFocused = false;", home)
+        self.assertIn("if (ui.bannerHovered && typeof host.matches", home)
 
     def test_cache_bust_covers_all_new_shell_assets(self):
         web = (ROOT / "momolauncher" / "service" / "web.py").read_text(encoding="utf-8")

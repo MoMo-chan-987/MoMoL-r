@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "force_gfu 强制全部客户端使用备用 GFU；restore_exh 仅让已更新到指定新版 Release 的客户端恢复 ExH"
+        description: "force_gfu 强制全部客户端使用备用 GFU；restore_exm 仅让已更新到指定新版 Release 的客户端恢复 Ex_M"
         type: choice
         required: true
         options:
           - force_gfu
-          - restore_exh
+          - restore_exm
       reason:
         description: "内部原因（审计与设置页展示，必填）"
         type: string
@@ -20,7 +20,7 @@ on:
         required: false
         default: ""
       release_version:
-        description: "仅 restore_exh 必填：刚发布的版本号，例如 12253；必须存在公开的 v<version> Release 和安装包/SHA256SUMS.txt"
+        description: "仅 restore_exm 必填：刚发布的版本号，例如 12253；必须存在公开的 v<version> Release 和安装包/SHA256SUMS.txt"
         type: string
         required: false
         default: ""

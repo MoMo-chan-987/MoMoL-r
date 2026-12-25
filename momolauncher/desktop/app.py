@@ -179,7 +179,7 @@ class DesktopJsApi:
         return {"name": WINDOW_TITLE, "version": self._shell.version()}
 
     def minimize_window(self) -> bool:
-        """原神启动后由前端调用：把主窗口最小化到任务栏。"""
+        """原神启动后由前端调用：按设置最小化/隐藏窗口或保持不变。"""
 
         return self._shell.minimize_after_game_start()
 
@@ -234,6 +234,24 @@ class DesktopApp:
             cfg = load_config(self.config_path)
             value = str((cfg.get("desktop") or {}).get("close_behavior") or "").strip()
             if value in ("minimize_to_taskbar", "minimize_to_tray", "exit"):
+                return value
+        except Exception:
+            pass
+        return "minimize_to_taskbar"
+
+    def _read_post_launch_behavior(self) -> str:
+        """读取“游戏启动后”行为：最小化到任务栏/系统托盘，或保持窗口显示。"""
+
+        try:
+            from momolauncher.core.config import load_config
+            from momolauncher.core.desktop import POST_LAUNCH_BEHAVIOR_DEFAULT, POST_LAUNCH_BEHAVIOR_VALUES
+
+            config_path = getattr(self, "config_path", None)
+            if config_path is None:
+                return POST_LAUNCH_BEHAVIOR_DEFAULT
+            cfg = load_config(config_path)
+            value = str((cfg.get("desktop") or {}).get("post_launch_behavior") or "").strip()
+            if value in POST_LAUNCH_BEHAVIOR_VALUES:
                 return value
         except Exception:
             pass
@@ -393,7 +411,7 @@ class DesktopApp:
             self._log(f"最小化到任务栏失败: {exc}", "desktop")
 
     def minimize_after_game_start(self) -> bool:
-        """检测到游戏已启动后自动最小化到任务栏（不改关闭行为/不停止调度）。"""
+        """检测到游戏已启动后按设置处理窗口（不改关闭行为/不停止调度）。"""
 
         if self._window is None:
             return False
@@ -401,6 +419,18 @@ class DesktopApp:
             self._save_geometry()
         except Exception:
             pass
+        behavior = self._read_post_launch_behavior()
+        if behavior == "stay_open":
+            self._log("检测到原神进程已启动，保持窗口显示", "desktop")
+            return True
+        if behavior == "minimize_to_tray":
+            self._log("检测到原神进程已启动，自动隐藏到系统托盘", "desktop")
+            try:
+                threading.Thread(target=self._hide_to_tray, daemon=True).start()
+                return True
+            except Exception as exc:
+                self._log(f"自动隐藏到系统托盘失败: {exc}", "desktop")
+                return False
         self._log("检测到原神进程已启动，自动最小化窗口到任务栏", "desktop")
         try:
             threading.Thread(target=self._minimize_to_taskbar, daemon=True).start()

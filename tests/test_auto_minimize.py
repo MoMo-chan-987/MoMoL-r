@@ -105,5 +105,71 @@ class FrontendAutoMinimizeStaticTests(unittest.TestCase):
         self.assertIn("data?.running", block)
 
 
+class PostLaunchBehaviorTests(_AppCase):
+    def test_settings_accept_and_persist_post_launch_behavior(self):
+        self.start_server()
+        status, body = self.request("/api/desktop/info")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["post_launch_behavior"], "minimize_to_taskbar")
+        self.assertIn({"value": "stay_open", "label": "保持窗口显示"}, body["post_launch_behavior_options"])
+        status, body = self.request("/api/desktop/settings", {"post_launch_behavior": "stay_open"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["post_launch_behavior"], "stay_open")
+        status, body = self.request("/api/desktop/info")
+        self.assertEqual(body["post_launch_behavior"], "stay_open")
+        status, body = self.request("/api/desktop/settings", {"post_launch_behavior": "bad"})
+        self.assertEqual(status, 400)
+        status, body = self.request("/api/desktop/info")
+        self.assertEqual(body["post_launch_behavior"], "stay_open")
+
+    def test_invalid_persisted_value_falls_back_to_default(self):
+        with patch.object(self.app, "desktop_info", wraps=self.app.desktop_info):
+            self.app.config["desktop"]["post_launch_behavior"] = "bad"
+            info = self.app.desktop_info()
+            self.assertEqual(info["post_launch_behavior"], "minimize_to_taskbar")
+
+    def _shell(self, behavior: str):
+        shell = DesktopApp.__new__(DesktopApp)
+        shell._window = object()
+        logs = []
+        shell._log = lambda *a, **k: logs.append(a)
+        shell._save_geometry = lambda: None
+        shell._read_post_launch_behavior = lambda: behavior
+        hit = threading.Event()
+        shell._minimize_to_taskbar = lambda: hit.set()
+        shell._hide_to_tray = lambda: hit.set()
+        return shell, logs, hit
+
+    def test_shell_stay_open_does_not_hide_window(self):
+        shell, logs, hit = self._shell("stay_open")
+        self.assertTrue(shell.minimize_after_game_start())
+        self.assertFalse(hit.wait(0.05))
+        self.assertTrue(any("保持窗口显示" in str(item) for item in logs))
+
+    def test_shell_minimize_to_tray_hides_window(self):
+        shell, logs, hit = self._shell("minimize_to_tray")
+        self.assertTrue(shell.minimize_after_game_start())
+        self.assertTrue(hit.wait(2.0))
+        self.assertTrue(any("系统托盘" in str(item) for item in logs))
+
+
+class FrontendPostLaunchSettingStaticTests(unittest.TestCase):
+    def test_setting_ui_save_and_polling_branch(self):
+        root = ROOT / "momolauncher" / "webui"
+        html = (root / "index.html").read_text(encoding="utf-8")
+        js = (root / "app.js").read_text(encoding="utf-8")
+        shell = (root / "shell.js").read_text(encoding="utf-8")
+        self.assertIn('id="desktopPostLaunchBehavior"', html)
+        self.assertIn("保持窗口显示", html)
+        self.assertIn("最小化到系统托盘", html)
+        self.assertIn("post_launch_behavior_options", js)
+        self.assertIn("payload.post_launch_behavior = postLaunchValue", js)
+        self.assertIn('behavior === "stay_open"', js)
+        self.assertIn("原神已启动，窗口保持显示", js)
+        self.assertIn("原神已启动，窗口已最小化到系统托盘", js)
+        self.assertIn('updateBadge.hidden = view !== "home"', shell)
+        self.assertIn('updateMini.hidden = view !== "home"', shell)
+
+
 if __name__ == "__main__":
     unittest.main()

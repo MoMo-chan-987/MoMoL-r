@@ -560,7 +560,8 @@ class DesktopInfoTests(_AppCase):
             set(info),
             {
                 "local", "desktop_mode", "version", "repo", "release_url", "close_behavior",
-                "close_behavior_options", "autostart", "autostart_supported", "game_path",
+                "close_behavior_options", "post_launch_behavior", "post_launch_behavior_options",
+                "autostart", "autostart_supported", "game_path",
                 "game_path_valid", "exm_available", "exm_loader", "exm_config_available", "exm_options",
                 "gfu_available", "gfu_loader", "gfu_version", "gfu_fps",
                 "launch_backend_preference", "launch_backend_effective", "launch_policy",
@@ -568,7 +569,7 @@ class DesktopInfoTests(_AppCase):
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12252")
+        self.assertEqual(info["version"], "12253")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -578,6 +579,15 @@ class DesktopInfoTests(_AppCase):
                 {"value": "minimize_to_taskbar", "label": "最小化到任务栏（默认）"},
                 {"value": "minimize_to_tray", "label": "最小化到系统托盘"},
                 {"value": "exit", "label": "直接退出程序"},
+            ],
+        )
+        self.assertEqual(info["post_launch_behavior"], "minimize_to_taskbar")
+        self.assertEqual(
+            info["post_launch_behavior_options"],
+            [
+                {"value": "minimize_to_taskbar", "label": "最小化到任务栏（默认）"},
+                {"value": "minimize_to_tray", "label": "最小化到系统托盘"},
+                {"value": "stay_open", "label": "保持窗口显示"},
             ],
         )
         self.assertIs(info["autostart"], False)
@@ -760,7 +770,7 @@ class DesktopSettingsTests(_AppCase):
         self.assertEqual(result["close_behavior"], "exit")
         self.assertEqual(result["autostart"], True)
         self.assertEqual(result["game_path"], str(exe))
-        self.assertEqual(self.persisted(), {"close_behavior": "exit", "autostart": True, "game_path": str(exe), "launch_backend": "exh", "gfu_fps": 120})
+        self.assertEqual(self.persisted(), {"close_behavior": "exit", "post_launch_behavior": "minimize_to_taskbar", "autostart": True, "game_path": str(exe), "launch_backend": "exh", "gfu_fps": 120})
         self.assertIn(f"gamepath={exe}\n", self.read_exm(release))
 
     def test_exm_options_saved_to_config_and_returned_without_touching_config_yaml(self):
@@ -782,7 +792,7 @@ class DesktopSettingsTests(_AppCase):
             "hideuid=1\n",
         )
         self.assertNotIn("exm_options", self.config_path.read_text(encoding="utf-8"))
-        self.assertEqual(self.persisted(), {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120})
+        self.assertEqual(self.persisted(), {"close_behavior": "minimize_to_taskbar", "post_launch_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120})
 
     def test_exm_options_invalid_is_400_with_no_partial_write(self):
         release = self.make_exm(EXM_CONFIG_WITH_PATH)
