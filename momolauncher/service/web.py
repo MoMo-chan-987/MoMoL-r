@@ -34,6 +34,7 @@ from ..auth.login import AigisRequired, CaptchaLogin, QRLogin, _QrRefreshed
 from ..core import cookies
 from ..core import desktop as desktoplib
 from ..core import device as devicelib
+from ..core import gfu as gfulib
 from ..core import updater as updaterlib
 from ..core.config import (
     bind_shop_plan_accounts,
@@ -63,6 +64,7 @@ from ..tasks.shop_exchange import BJT, ShopExchange
 from .daily_status import DailyStatus, daily_status_path
 from .daily_note import query_daily_notes
 from .exchange_scheduler import ExchangeScheduler
+from .launch_policy import LaunchPolicyError, LaunchPolicyService
 from .official_content import OfficialContent
 from .runner import run_tasks
 from .scheduler import DailyScheduler
@@ -123,6 +125,11 @@ class WebApp:
             self._config_snapshot,
             log=lambda message: self.log(message, "official"),
         )
+        self.launch_policy = LaunchPolicyService(
+            config_path,
+            self._config_snapshot,
+            log=lambda message: self.log(message, "policy"),
+        )
         self.scheduler = DailyScheduler(self.config, self.run_all, lambda message: self.log(message, "scheduler"))
         self.exchange_scheduler = ExchangeScheduler(
             self.config,
@@ -169,6 +176,7 @@ class WebApp:
     def start(self) -> None:
         self.scheduler.start()
         self.exchange_scheduler.start()
+        self.launch_policy.start()
         self._update_stop.clear()
         self._update_wake.clear()
         if not (self._update_thread and self._update_thread.is_alive()):
@@ -245,6 +253,10 @@ class WebApp:
         self._update_wake.set()
         if self._update_thread and self._update_thread.is_alive():
             self._update_thread.join(timeout=2)
+        try:
+            self.launch_policy.close()
+        except Exception:  # noqa: BLE001 - 退出清理失败不影响停止流程
+            pass
         self.scheduler.stop()
         self.exchange_scheduler.stop()
         try:
@@ -595,7 +607,20 @@ class WebApp:
         """``GET /api/desktop/info``：本机可读写，非回环只返回 local=false 的只读信息。"""
         with self.lock:
             config = copy.deepcopy(self.config)
-        return desktoplib.build_desktop_info(config, local=local)
+        info = desktoplib.build_desktop_info(config, local=local)
+        info.update(gfulib.gfu_launch_info(config, local=local))
+        preference = str((config.get("desktop") or {}).get("launch_backend") or "exh").strip().lower()
+        if preference not in ("exh", "gfu"):
+            preference = "exh"
+        policy = self.launch_policy.status()
+        info.update(
+            {
+                "launch_backend_preference": preference,
+                "launch_backend_effective": policy.get("effective_backend") or preference,
+                "launch_policy": policy,
+            }
+        )
+        return info
 
     def update_desktop_settings(self, payload: dict[str, Any], *, local: bool = True) -> dict[str, Any]:
         """``POST /api/desktop/settings``：仅回环客户端可调用。
@@ -619,6 +644,8 @@ class WebApp:
         autostart_applied = False
         game_path_applied = False
         exm_options_applied = False
+        launch_backend_applied = False
+        gfu_fps_applied = False
         new_close = str(current.get("close_behavior") or desktoplib.CLOSE_BEHAVIOR_DEFAULT)
         if "close_behavior" in payload:
             value = str(payload.get("close_behavior") or "").strip()
@@ -656,6 +683,17 @@ class WebApp:
             except OSError as exc:
                 raise ValueError(f"设置开机自启失败: {exc}") from exc
         exm_config_updates: dict[str, Any] = {}
+        new_launch_backend = str(current.get("launch_backend") or "exh").strip().lower()
+        if "launch_backend" in payload:
+            candidate = str(payload.get("launch_backend") or "").strip().lower()
+            if candidate not in ("exh", "gfu"):
+                raise ValueError("启动后端只能是 ExH 或 GFU")
+            new_launch_backend = candidate
+            launch_backend_applied = True
+        new_gfu_fps = int(current.get("gfu_fps", gfulib.GFU_FPS_DEFAULT) or gfulib.GFU_FPS_DEFAULT)
+        if "gfu_fps" in payload:
+            new_gfu_fps = gfulib.validate_gfu_fps(payload.get("gfu_fps"))
+            gfu_fps_applied = True
         if game_path_applied:
             exm_config_updates["gamepath"] = new_game_path
         exm_config_updates.update(exm_updates)
@@ -674,9 +712,13 @@ class WebApp:
                 desktop["autostart"] = new_autostart
             if game_path_applied:
                 desktop["game_path"] = new_game_path
+            if launch_backend_applied:
+                desktop["launch_backend"] = new_launch_backend
+            if gfu_fps_applied:
+                desktop["gfu_fps"] = new_gfu_fps
             normalize_config(self.config)
             save_config(self.config_path, self.config)
-            info = desktoplib.build_desktop_info(self.config, local=local)
+        info = self.desktop_info(local=local)
         changed = [
             label
             for label, applied in (
@@ -684,44 +726,49 @@ class WebApp:
                 ("开机自启", autostart_applied),
                 ("原神游戏路径", game_path_applied),
                 ("Ex_M 启动选项", exm_options_applied),
+                ("启动后端", launch_backend_applied),
+                ("GFU 帧率设置", gfu_fps_applied),
             )
             if applied
         ]
         self.log("桌面设置已保存" + (f"：{'、'.join(changed)}" if changed else "（无改动）"), "desktop")
         return {"ok": True, **info}
 
-    def launch_game(self, *, local: bool = True) -> dict[str, Any]:
-        """``POST /api/desktop/launch-game``：在 Ex_M Release 目录启动 ``loader.release.exe``。
+    def launch_policy_status(self) -> dict[str, Any]:
+        return {**self.launch_policy.status()}
 
-        无参数、独立进程（DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP）、不等待。
-        只校验路径与 loader 是否存在；测试里 mock ``subprocess.Popen``，不会真的启动游戏。
-        """
+    def check_launch_policy(self) -> dict[str, Any]:
+        return self.launch_policy.check_now()
 
-        if not local:
-            raise PermissionError("仅允许本机操作")
-        release_dir = desktoplib.find_exm_release_dir()
-        if release_dir is None:
-            raise ValueError("未找到 Ex_M（loader.release.exe），请确认程序文件完整或使用安装版")
-        loader = release_dir / desktoplib.EXM_LOADER_NAME
-        with self.lock:
-            config = copy.deepcopy(self.config)
-        game_path = desktoplib.effective_game_path(config)
-        if not game_path or not desktoplib.is_valid_game_exe(game_path):
-            raise ValueError(desktoplib.GAME_PATH_UNSET_ERROR)
+    def update_launch_policy_override(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise LaunchPolicyError("策略操作数据必须是 JSON 对象")
+        action = str(payload.get("action") or "").strip()
+        if action == "use_exh":
+            return self.launch_policy.set_override_exh()
+        if action == "clear":
+            return self.launch_policy.clear_override()
+        raise LaunchPolicyError("策略操作只能是 use_exh 或 clear")
+
+    def ack_launch_policy_notice(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise LaunchPolicyError("通知数据必须是 JSON 对象")
+        return self.launch_policy.ack_notice(str(payload.get("key") or ""))
+
+    def _start_detached(self, exe: pathlib.Path, cwd: pathlib.Path, backend: str) -> dict[str, Any]:
         creationflags = 0
         if os.name == "nt":
             creationflags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
         try:
             process = subprocess.Popen(
-                [str(loader)],
-                cwd=str(release_dir),
+                [str(exe)],
+                cwd=str(cwd),
                 close_fds=True,
                 creationflags=creationflags,
             )
         except OSError as exc:
-            # Ex_M 的 loader.release.exe 清单要求管理员权限（requestedExecutionLevel=requireAdministrator）。
-            # 直接 CreateProcess 会得到 WinError 740；此时改用 ShellExecuteW("runas")，
-            # 与资源管理器中双击/旧快捷方式启动一致（由 Windows 弹出 UAC 授权）。
+            # Ex_M loader / GFU manifest 都要求管理员权限。直接 CreateProcess 得到 WinError 740 时
+            # 回退到 ShellExecuteW("runas")；由 Windows 弹 UAC，用户取消则明确报错，不静默换后端。
             if os.name == "nt" and getattr(exc, "winerror", None) == 740:
                 try:
                     shell_execute = ctypes.windll.shell32.ShellExecuteW
@@ -738,9 +785,9 @@ class WebApp:
                         shell_execute(
                             None,
                             "runas",
-                            str(loader),
+                            str(exe),
                             None,
-                            str(release_dir),
+                            str(cwd),
                             1,
                         )
                         or 0
@@ -754,19 +801,67 @@ class WebApp:
                         "启动原神需要管理员授权，已取消或未获授权；请重试并在 Windows 的 UAC 提示中选择“是”"
                     ) from exc
                 self.log(
-                    f"已请求以管理员权限启动原神：运行 {desktoplib.EXM_LOADER_NAME}（ShellExecuteW runas，工作目录 {release_dir}）",
+                    f"已请求以管理员权限启动原神：运行 {exe.name}（backend={backend}，ShellExecuteW runas，工作目录 {cwd}）",
                     "desktop",
                 )
                 return {
                     "ok": True,
                     "started": True,
+                    "backend": backend,
                     "message": "正在启动原神（请在 Windows 管理员授权提示中允许）…",
                 }
             self.log(f"启动原神失败: {exc}", "desktop")
             raise ValueError(f"启动原神失败: {exc}") from exc
         pid = getattr(process, "pid", "未知")
-        self.log(f"已启动原神：运行 {desktoplib.EXM_LOADER_NAME}（pid={pid}，工作目录 {release_dir}）", "desktop")
-        return {"ok": True, "started": True, "message": "正在启动原神…"}
+        self.log(f"已启动原神：运行 {exe.name}（backend={backend}，pid={pid}，工作目录 {cwd}）", "desktop")
+        return {"ok": True, "started": True, "backend": backend, "message": "正在启动原神…"}
+
+    def launch_game(self, *, local: bool = True) -> dict[str, Any]:
+        """``POST /api/desktop/launch-game``：按当前有效后端启动 ExH 或 GFU。
+
+        无参数、独立进程（DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP）、不等待。
+        只校验路径、后端 loader 与配置；测试里 mock ``subprocess.Popen``，不会真的启动游戏。
+        """
+
+        if not local:
+            raise PermissionError("仅允许本机操作")
+        self.launch_policy.wait_initial_check(3.0)
+        policy = self.launch_policy.status()
+        backend = str(policy.get("effective_backend") or "exh")
+        if backend == "gfu":
+            gfu_dir = gfulib.find_gfu_dir()
+            if gfu_dir is None:
+                raise ValueError("未找到 GFU（unlockfps_nc.exe），请确认程序文件完整或使用安装版")
+            with self.lock:
+                config = copy.deepcopy(self.config)
+            game_path = desktoplib.effective_game_path(config)
+            if not game_path or not desktoplib.is_valid_game_exe(game_path):
+                raise ValueError(desktoplib.GAME_PATH_UNSET_ERROR)
+            desktop = config.get("desktop") or {}
+            try:
+                fps = gfulib.validate_gfu_fps(desktop.get("gfu_fps", gfulib.GFU_FPS_DEFAULT))
+            except ValueError:
+                fps = gfulib.GFU_FPS_DEFAULT
+            try:
+                gfulib.prepare_gfu_config(gfu_dir, game_path=game_path, fps=fps)
+            except OSError as exc:
+                self.log(f"写入 GFU 配置失败: {exc}", "desktop")
+                raise ValueError(f"写入 GFU 配置失败: {exc}") from exc
+            loader = gfu_dir / gfulib.GFU_LOADER_NAME
+            self.log(f"启动后端解析：policy revision={policy.get('revision')} action={policy.get('action')} → GFU", "desktop")
+            return self._start_detached(loader, gfu_dir, "gfu")
+
+        release_dir = desktoplib.find_exm_release_dir()
+        if release_dir is None:
+            raise ValueError("未找到 Ex_M（loader.release.exe），请确认程序文件完整或使用安装版")
+        loader = release_dir / desktoplib.EXM_LOADER_NAME
+        with self.lock:
+            config = copy.deepcopy(self.config)
+        game_path = desktoplib.effective_game_path(config)
+        if not game_path or not desktoplib.is_valid_game_exe(game_path):
+            raise ValueError(desktoplib.GAME_PATH_UNSET_ERROR)
+        self.log(f"启动后端解析：policy revision={policy.get('revision')} action={policy.get('action')} → ExH", "desktop")
+        return self._start_detached(loader, release_dir, "exh")
 
     def game_status(self) -> dict[str, Any]:
         """``GET /api/desktop/game-status``：供前端轮询原神是否已启动，用于自动最小化窗口。"""
@@ -1848,6 +1943,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desktop/game-status":
                 self.send_json(self.app.game_status())
                 return
+            if path == "/api/launch-policy/status":
+                self.send_json({"ok": True, **self.app.launch_policy_status()})
+                return
             if path == "/api/official/feed":
                 self.send_json(self.app.official_feed())
                 return
@@ -1914,6 +2012,18 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/desktop/launch-game":
                 result = self.app.launch_game(local=self._client_is_local())
                 self.send_json(result)
+                return
+            if path == "/api/launch-policy/check":
+                result = self.app.check_launch_policy()
+                self.send_json({"ok": True, **result})
+                return
+            if path == "/api/launch-policy/override":
+                result = self.app.update_launch_policy_override(payload)
+                self.send_json({"ok": True, **result})
+                return
+            if path == "/api/launch-policy/notice/ack":
+                result = self.app.ack_launch_policy_notice(payload)
+                self.send_json({"ok": True, **result})
                 return
             if path == "/api/official/settings":
                 result = self.app.update_official_settings(payload, local=self._client_is_local())
@@ -2065,7 +2175,7 @@ class Handler(BaseHTTPRequestHandler):
         # 如果是 HTML 文件，给静态资源添加版本号
         if content_type == "text/html":
             html_content = data.decode("utf-8")
-            for script in ("shop.js", "app.js", "official.js", "home.js", "settings.js", "shell.js"):
+            for script in ("shop.js", "app.js", "official.js", "home.js", "settings.js", "shell.js", "launch_policy.js"):
                 script_path = WEB_ROOT / script
                 if script_path.exists():
                     mtime = int(script_path.stat().st_mtime)

@@ -3,7 +3,7 @@
 ; 构建前先运行 packaging\build_windows.py 生成 dist\MoMoLauncher。
 
 #define MyAppName "MoMoLauncher"
-#define MyAppVersion "12251"
+#define MyAppVersion "12252"
 #define MyAppPublisher "MoMoLauncher"
 #define MyAppExeName "MoMoLauncher.exe"
 
@@ -32,7 +32,7 @@ AppMutex=Local\MoMoLauncher.SingleInstance
 CloseApplications=no
 UsePreviousAppDir=yes
 SetupLogging=yes
-VersionInfoVersion=12251.0.0.0
+VersionInfoVersion=12252.0.0.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} Setup
 
@@ -49,6 +49,7 @@ Source: "..\dist\MoMoLauncher\*"; DestDir: "{app}"; Excludes: "config.yaml,deskt
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\desktop.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\privacy.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\launch-policy.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "MoMoLauncher 桌面客户端"

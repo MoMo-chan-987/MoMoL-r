@@ -39,7 +39,7 @@ PATH_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("凭证/Cookie 文件", re.compile(r"(?:^|/)(?:credentials?|cookies?|tokens?)(?:[._-][^/]*)?\.(?:ya?ml|json|txt|dat)$", re.I)),
     ("敏感导出文件", re.compile(r"\.(?:har|cookie|dmp|sqlite3?|db)$", re.I)),
     ("环境变量文件", re.compile(r"(?:^|/)\.env(?:\.[^/]+)?$", re.I)),
-    ("构建/第三方/临时目录", re.compile(r"^(?:ex_m|release|dist|build|work|installer/output)(?:/|$)")),
+    ("构建/第三方/临时目录", re.compile(r"^(?:ex_m|gfu|release|dist|build|work|installer/output)(?:/|$)")),
 ]
 # 模板和守卫自身允许保留；模板中不得填真实值。
 ALLOWED_PATHS = {"config.example.yaml"}

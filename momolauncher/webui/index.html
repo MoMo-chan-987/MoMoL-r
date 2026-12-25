@@ -516,7 +516,7 @@
       <section class="view view-settings is-hidden" id="mmSettings" data-view-panel="settings" aria-label="设置">
         <div class="settings-head">
           <div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p>启动、外观、官方内容与诊断，都在这里。</p></div>
-          <span class="version-chip" id="mmVersionChip">v12251</span>
+          <span class="version-chip" id="mmVersionChip">v12252</span>
         </div>
         <div class="settings-layout">
           <nav class="settings-nav" aria-label="设置分组">
@@ -558,6 +558,40 @@
                       <button class="btn ghost" id="desktopRetryBtn" type="button" title="重新读取桌面设置"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"></use></svg>重新读取</button>
                       <button class="btn primary" id="desktopSaveBtn" type="button" title="保存桌面设置" disabled><svg class="ic" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-save"></use></svg><span id="desktopSaveLabel">保存桌面设置</span></button>
                     </div>
+                  </div>
+                </div>
+              </div>
+              <div class="set-card" id="desktopLaunchCard">
+                <div class="set-block">
+                  <div class="set-label">启动后端与云控</div>
+                  <p class="set-hint">默认使用 ExH；GFU 是随包自包含的备用启动器。云控策略只选择已随包携带的后端，下一次启动生效，不打断正在运行的游戏。</p>
+                  <div class="form-grid compact desktop-launch-grid">
+                    <label>
+                      <span>启动后端</span>
+                      <select id="desktopLaunchBackend" class="select" aria-label="启动后端" disabled>
+                        <option value="exh">ExH（默认）</option>
+                        <option value="gfu">GFU（备用）</option>
+                      </select>
+                      <small class="desktop-hint" id="desktopLaunchBackendHint">正在读取启动后端…</small>
+                    </label>
+                    <label>
+                      <span>GFU 帧率上限</span>
+                      <input id="desktopGfuFps" type="number" min="1" max="1000" step="1" inputmode="numeric" placeholder="120" aria-label="GFU 帧率上限" disabled>
+                      <small class="desktop-hint">GFU 独立 FPS 设置，默认 120；不影响 ExH 的 fpsvalue。</small>
+                    </label>
+                  </div>
+                  <p class="desktop-exm-options-note" id="desktopLaunchBackendStatus">正在读取启动后端与云控状态…</p>
+                  <div class="desktop-actions">
+                    <button class="btn primary" id="desktopLaunchSaveBtn" type="button" disabled>保存启动后端</button>
+                  </div>
+                </div>
+                <div class="set-block" id="desktopLaunchPolicyBlock">
+                  <div class="set-label">云控状态</div>
+                  <p class="desktop-exm-options-note" id="desktopLaunchPolicyStatus">正在读取云控策略…</p>
+                  <div class="desktop-actions">
+                    <button class="btn ghost" id="desktopLaunchPolicyCheckBtn" type="button">立即检查策略</button>
+                    <button class="btn ghost is-hidden" id="desktopLaunchOverrideBtn" type="button">仍使用 ExH（我已知晓风险）</button>
+                    <button class="btn ghost is-hidden" id="desktopLaunchClearOverrideBtn" type="button">恢复云控强制</button>
                   </div>
                 </div>
               </div>
@@ -666,5 +700,6 @@
     <script src="/home.js"></script>
     <script src="/settings.js"></script>
     <script src="/shell.js"></script>
+    <script src="/launch_policy.js"></script>
   </body>
 </html>

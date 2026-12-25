@@ -179,7 +179,7 @@ class ConfigDefaultsTests(unittest.TestCase):
         self.assertEqual(DEFAULT_CONFIG["bbs"]["forums"], [5, 2])
         self.assertEqual(
             DEFAULT_CONFIG["desktop"],
-            {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""},
+            {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120},
         )
         self.assertEqual(DEFAULT_CONFIG["official"], {"enabled": True, "background": "auto"})
         self.assertEqual(DEFAULT_CONFIG["update"], {"check_on_start": True, "check_interval_hours": 6})
@@ -189,7 +189,7 @@ class ConfigDefaultsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_config(pathlib.Path(tmp) / "missing.yaml")
         self.assertNotIn("push", cfg)
-        self.assertEqual(cfg["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""})
+        self.assertEqual(cfg["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120})
         self.assertEqual(cfg["official"], {"enabled": True, "background": "auto"})
         self.assertEqual(cfg["update"], {"check_on_start": True, "check_interval_hours": 6})
         self.assertEqual(cfg["games"]["enabled"], ["genshin", "zzz", "planet"])
@@ -236,7 +236,7 @@ class ConfigDefaultsTests(unittest.TestCase):
     def test_normalize_desktop_invalid_values_fall_back(self):
         cfg = {"desktop": {"close_behavior": "explode", "autostart": "false", "game_path": "  E:\\a.exe  ", "unknown": 1}}
         normalize_config(cfg)
-        self.assertEqual(cfg["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "E:\\a.exe"})
+        self.assertEqual(cfg["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "E:\\a.exe", "launch_backend": "exh", "gfu_fps": 120})
         for valid in ("minimize_to_taskbar", "minimize_to_tray", "exit"):
             cfg = {"desktop": {"close_behavior": valid, "autostart": True, "game_path": ""}}
             normalize_config(cfg)
@@ -275,7 +275,7 @@ class ConfigDefaultsTests(unittest.TestCase):
             self.assertEqual(loaded["bbs"]["forums"], [5])
             self.assertEqual(loaded["accounts"][0]["name"], "老账号")
             self.assertNotIn("region", loaded["accounts"][0])
-            self.assertEqual(loaded["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""})
+            self.assertEqual(loaded["desktop"], {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120})
             # 保存后文件里也不再有旧字段
             save_config(config_path, loaded)
             saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -471,7 +471,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         save_config(self.config_path, {
             "accounts": [{"name": "账号", "cookie": "ltoken_v2=x", "stuid": "10001", "stoken": "s"}],
             "update": {"check_on_start": False},
-            "desktop": {"close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe"},
+            "desktop": {"close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe", "launch_backend": "exh", "gfu_fps": 120},
             "push": {"enable": True, "channels": [{"provider": "pushplus", "enable": True, "token": "x"}]},
         })
         self._p1 = patch.object(web_mod, "configure_logger", lambda *a, **k: None)
@@ -486,6 +486,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         payload = self.app.get_config()
         self.assertEqual(payload["desktop"], {
             "close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe",
+            "launch_backend": "exh", "gfu_fps": 120,
         })
         self.assertNotIn("push", payload)
         self.assertEqual(set(payload["update"]), {"check_on_start", "check_interval_hours"})
@@ -510,6 +511,7 @@ class SetConfigDesktopPreservationTests(unittest.TestCase):
         saved = self.app.get_config()
         self.assertEqual(saved["desktop"], {
             "close_behavior": "minimize_to_tray", "autostart": False, "game_path": "E:\\Games\\YuanShen.exe",
+            "launch_backend": "exh", "gfu_fps": 120,
         })
         self.assertEqual(saved["official"], {"enabled": True, "background": "auto"})
         self.assertNotIn("push", saved)

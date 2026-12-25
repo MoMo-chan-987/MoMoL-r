@@ -56,6 +56,8 @@ desktop:
   close_behavior: minimize_to_taskbar
   autostart: false
   game_path: ""
+  launch_backend: exh
+  gfu_fps: 120
 
 # 官方内容（仅原神）：首页轮播背景、活动横幅与官方资讯。
 # 只读取米哈游启动器公开的官方接口，不需要账号登录，也不携带 Cookie。

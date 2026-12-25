@@ -1,6 +1,6 @@
 [project]
 name = "momolauncher"
-version = "12251"
+version = "12252"
 description = "MoMoLauncher：米游签桌面版（原神签到、便笺与商品兑换）"
 readme = "README.md"
 license = "MIT"
@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27.0",
+    "cryptography>=42.0.0",
     "PyYAML>=6.0.1",
     "qrcode>=7.4.2",
     "loguru>=0.7.2",

@@ -61,6 +61,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "close_behavior": CLOSE_BEHAVIOR_DEFAULT,
         "autostart": False,
         "game_path": "",
+        "launch_backend": "exh",
+        "gfu_fps": 120,
     },
     # 官方内容（仅原神）：只通过 /api/official/settings 修改；普通配置保存一律沿用服务端当前值
     "official": {"enabled": True, "background": "auto"},
@@ -144,10 +146,22 @@ def normalize_config(config: dict[str, Any]) -> None:
     if not isinstance(desktop, dict):
         desktop = {}
     close_behavior = str(desktop.get("close_behavior") or "").strip()
+    launch_backend = str(desktop.get("launch_backend") or "").strip().lower()
+    if launch_backend not in ("exh", "gfu"):
+        launch_backend = "exh"
+    try:
+        raw_gfu_fps = desktop.get("gfu_fps", 120)
+        gfu_fps = int(raw_gfu_fps)
+        if isinstance(raw_gfu_fps, bool) or gfu_fps < 1 or gfu_fps > 1000:
+            gfu_fps = 120
+    except (TypeError, ValueError):
+        gfu_fps = 120
     config["desktop"] = {
         "close_behavior": close_behavior if close_behavior in CLOSE_BEHAVIOR_VALUES else CLOSE_BEHAVIOR_DEFAULT,
         "autostart": parse_bool(desktop.get("autostart", False)),
         "game_path": str(desktop.get("game_path") or "").strip(),
+        "launch_backend": launch_backend,
+        "gfu_fps": gfu_fps,
     }
     normalize_official(config)
     accounts = config.setdefault("accounts", [])

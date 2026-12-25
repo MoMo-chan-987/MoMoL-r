@@ -562,11 +562,13 @@ class DesktopInfoTests(_AppCase):
                 "local", "desktop_mode", "version", "repo", "release_url", "close_behavior",
                 "close_behavior_options", "autostart", "autostart_supported", "game_path",
                 "game_path_valid", "exm_available", "exm_loader", "exm_config_available", "exm_options",
+                "gfu_available", "gfu_loader", "gfu_version", "gfu_fps",
+                "launch_backend_preference", "launch_backend_effective", "launch_policy",
             },
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12251")
+        self.assertEqual(info["version"], "12252")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -758,7 +760,7 @@ class DesktopSettingsTests(_AppCase):
         self.assertEqual(result["close_behavior"], "exit")
         self.assertEqual(result["autostart"], True)
         self.assertEqual(result["game_path"], str(exe))
-        self.assertEqual(self.persisted(), {"close_behavior": "exit", "autostart": True, "game_path": str(exe)})
+        self.assertEqual(self.persisted(), {"close_behavior": "exit", "autostart": True, "game_path": str(exe), "launch_backend": "exh", "gfu_fps": 120})
         self.assertIn(f"gamepath={exe}\n", self.read_exm(release))
 
     def test_exm_options_saved_to_config_and_returned_without_touching_config_yaml(self):
@@ -780,7 +782,7 @@ class DesktopSettingsTests(_AppCase):
             "hideuid=1\n",
         )
         self.assertNotIn("exm_options", self.config_path.read_text(encoding="utf-8"))
-        self.assertEqual(self.persisted(), {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": ""})
+        self.assertEqual(self.persisted(), {"close_behavior": "minimize_to_taskbar", "autostart": False, "game_path": "", "launch_backend": "exh", "gfu_fps": 120})
 
     def test_exm_options_invalid_is_400_with_no_partial_write(self):
         release = self.make_exm(EXM_CONFIG_WITH_PATH)
@@ -869,7 +871,7 @@ class LaunchGameTests(_AppCase):
         self._set_game_path(str(self.exe))
         popen = self._mock_popen()
         result = self.app.launch_game(local=True)
-        self.assertEqual(result, {"ok": True, "started": True, "message": "正在启动原神…"})
+        self.assertEqual(result, {"ok": True, "started": True, "backend": "exh", "message": "正在启动原神…"})
         popen.assert_called_once()
         args, kwargs = popen.call_args
         self.assertEqual(args[0], [str(self.release.resolve() / "loader.release.exe")])
@@ -977,7 +979,7 @@ class DesktopHttpTests(_AppCase):
         popen = MagicMock(return_value=MagicMock(pid=777))
         with patch.object(web_mod.subprocess, "Popen", popen):
             status, body = self.request("/api/desktop/launch-game", {})
-        self.assertEqual((status, body), (200, {"ok": True, "started": True, "message": "正在启动原神…"}))
+        self.assertEqual((status, body), (200, {"ok": True, "started": True, "backend": "exh", "message": "正在启动原神…"}))
         popen.assert_called_once()
 
     def test_desktop_info_only_reachable_from_loopback(self):

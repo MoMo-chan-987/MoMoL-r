@@ -66,13 +66,14 @@
 5. 提交并推送（pre-push 会检查新增提交）；创建/更新 Release 时**只上传** `release/MoMoLauncher-Setup-<版本>.exe` 与 `release/SHA256SUMS.txt`，并更新说明中的 SHA。
 6. 上传后抽查公开资产列表与安装包 SHA-256，确认无多余文件。
 
-## 当前审计记录（2026-12-25，12251）
+## 当前审计记录（2026-12-25，12252）
 
 - `git ls-files` 无 `config.yaml`、`data/`、`logs/`、`credentials*`、桌面状态文件；仅 `config.example.yaml` 模板。
 - 提交历史无上述运行数据；`privacy_guard.py --history` 通过。
 - 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`、`v12242`…），`dist/MoMoLauncher` 无运行数据。
 - 已安装版的 `config.yaml` / `data/credentials.yaml` 位于你选择的安装目录（默认 `%LOCALAPPDATA%\Programs\MoMoLauncher`，也可安装到 `D:\Softwares\MoMoLauncher`），不在仓库目录中；核对只查看文件是否存在与大小/时间，不读取或输出内容。
 - 12242 起独立浏览器 Web UI 已移除：本地回环服务只服务桌面窗口，非回环请求 403；旧 `web` 配置段（含旧密码哈希）加载时丢弃；`momolauncher/webui/` 是桌面内嵌界面本体，不是可删除的独立站点。
-- 12251 界面重构新增 `data/official-content/` 本机缓存（公开 feed + 按需下载的官方图片，上限 64 MiB，不含账号/凭证；关闭官方内容后不联网也不读缓存）；仅从官方公开启动器接口与官方 CDN（mihoyo.com / miyoushe.com）无 Cookie 读取；`official` 设置只能通过 `/api/official/settings` 修改，普通 `/api/config` 保存会保留服务端值。字体目录只新增得意黑 Smiley Sans（OFL-1.1）与许可文本。
+- 12252 界面重构新增 `data/official-content/` 本机缓存（公开 feed + 按需下载的官方图片，上限 64 MiB，不含账号/凭证；关闭官方内容后不联网也不读缓存）；仅从官方公开启动器接口与官方 CDN（mihoyo.com / miyoushe.com）无 Cookie 读取；`official` 设置只能通过 `/api/official/settings` 修改，普通 `/api/config` 保存会保留服务端值。字体目录只新增得意黑 Smiley Sans（OFL-1.1）与许可文本。
+- 启动策略云控：客户端启动时及约每 30 分钟只读 GET `https://raw.githubusercontent.com/MoMo-chan-987/MoMoL-r/control/launch-policy.json`，校验 Ed25519 签名，不发送 Cookie、Authorization 或账号信息；最近有效策略、手动例外与已确认通知缓存在 `data/launch-policy-state.json`。不新增遥测。随包 GFU 自身启动时仍会向其上游 `ys.ex-m.net` 请求版本信息（无账号数据）；MoMoLauncher 仅通过 `LastVersionNotify` 抑制其更新弹窗，不阻止该请求。GFU 不读取账号/凭证。
 
 如发现任何疑似泄漏或对守卫有疑问，请先不要推送/上传，人工确认后再继续。

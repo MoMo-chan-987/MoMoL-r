@@ -29,6 +29,11 @@ APP_DIST = DIST / "MoMoLauncher"
 BUILD_DIR = ROOT / "build" / "pyinstaller"
 RELEASE_DIR = ROOT / "release"
 EXM_SOURCE = ROOT / "ex_m" / "Release"
+GFU_SOURCE = ROOT / "gfu"
+GFU_DIST = APP_DIST / "gfu"
+GFU_REQUIRED_FILES = ("unlockfps_nc.exe", "LICENSE", "PROVENANCE.txt")
+# 由 gfu/PROVENANCE.txt 固定；下载并验证上游 v3.6.1 自包含归档后填写。
+GFU_ENTRY_SHA256 = "1bf1bb6905f217e28d0082d3ac96da414198a50c438453647c84ab1e12a7362c"
 ISCC_CANDIDATES = [
     pathlib.Path.home() / "AppData" / "Local" / "Programs" / "Inno Setup 6" / "ISCC.exe",
     pathlib.Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
@@ -50,6 +55,8 @@ def runtime_data_in_dist() -> list[str]:
             continue
         rel = path.relative_to(APP_DIST).as_posix()
         name = path.name.lower()
+        if name == "fps_config.json":
+            hits.append(rel)
         if (
             name in {"config.yaml", "desktop-state.json", "desktop-ipc.json", "qrcode.png"}
             or name.endswith((".log", ".har", ".cookie", ".dmp"))
@@ -137,6 +144,23 @@ def build_exe() -> None:
         raise SystemExit("PyInstaller 完成但未找到 dist/MoMoLauncher/MoMoLauncher.exe")
 
 
+def copy_gfu() -> None:
+    missing = [name for name in GFU_REQUIRED_FILES if not (GFU_SOURCE / name).is_file()]
+    if missing:
+        raise SystemExit(f"找不到随包 GFU 文件：{missing}（需要上游 v3.6.1 self-contained 解压内容、LICENSE 与 PROVENANCE.txt）")
+    if GFU_ENTRY_SHA256:
+        actual = hashlib.sha256((GFU_SOURCE / "unlockfps_nc.exe").read_bytes()).hexdigest()
+        if actual.lower() != GFU_ENTRY_SHA256.lower():
+            raise SystemExit(f"GFU 入口文件 SHA-256 不匹配：{actual}")
+    if GFU_DIST.exists():
+        shutil.rmtree(GFU_DIST)
+    GFU_DIST.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(GFU_SOURCE, GFU_DIST, ignore=shutil.ignore_patterns("fps_config.json", "*.tmp", "__pycache__"))
+    if (GFU_DIST / "fps_config.json").exists():
+        raise SystemExit("GFU dist 中不得包含运行期 fps_config.json")
+    print(f"已复制 GFU -> {GFU_DIST}")
+
+
 def copy_exm() -> None:
     if not (EXM_SOURCE / "loader.release.exe").exists():
         raise SystemExit(f"找不到 Ex_M：{EXM_SOURCE / 'loader.release.exe'}")
@@ -185,6 +209,7 @@ def main() -> int:
         build_exe()
     if not (APP_DIST / "ex_m" / "Release" / "loader.release.exe").exists():
         copy_exm()
+    copy_gfu()
     assert_clean_dist()
     if not args.skip_installer:
         installer = build_installer()

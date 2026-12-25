@@ -1885,3 +1885,22 @@ body.theme-twilight {
 .nc-cover img { transition: transform .28s ease; }
 .nc-cover .banner-nav, .nc-cover .banner-dots, .nc-cover .banner-pause { z-index: 2; }
 .nc-cover .news-thumb-badge { pointer-events: none; }
+
+/* 启动策略云控：设置卡、持久横幅、启动通知模态 */
+.desktop-launch-grid { align-items: start; }
+.desktop-launch-grid select, .desktop-launch-grid input { width: 100%; }
+.launch-policy-banner { position: fixed; z-index: 120; top: 16px; left: 50%; transform: translateX(-50%); width: min(760px, calc(100vw - 44px)); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px 12px 18px; border: 1px solid rgba(232,182,111,.42); border-radius: 16px; background: rgba(28,20,42,.97); color: var(--text-1); box-shadow: 0 18px 50px -18px rgba(0,0,0,.8); backdrop-filter: blur(18px); }
+.launch-policy-banner.is-hidden { display: none; }
+.launch-policy-banner.is-warning { border-color: rgba(242,155,155,.55); }
+.launch-policy-banner-copy { min-width: 0; }
+.launch-policy-banner-copy strong { display: block; font-size: 13px; color: var(--accent-strong); }
+.launch-policy-banner.is-warning .launch-policy-banner-copy strong { color: #F4B1B1; }
+.launch-policy-banner-copy p { margin: 3px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-2); }
+.launch-policy-modal { position: fixed; z-index: 130; }
+.launch-policy-modal[hidden] { display: none; }
+.launch-policy-dialog { width: min(620px, calc(100vw - 50px)); }
+.launch-policy-modal-body { padding: 18px 0 4px; font-size: 13px; line-height: 1.7; color: var(--text-1); }
+.launch-policy-modal-body p { margin: 0 0 8px; }
+.launch-policy-modal-body .muted { font-size: 11px; color: var(--text-3); }
+.launch-policy-dialog .dialog-foot { flex-wrap: wrap; }
+.launch-policy-dialog .btn-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

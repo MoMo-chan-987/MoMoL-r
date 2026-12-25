@@ -30,6 +30,7 @@ exports/
 
 # MoMoLauncher desktop / build artifacts
 ex_m/
+gfu/
 build/
 dist/
 installer/output/

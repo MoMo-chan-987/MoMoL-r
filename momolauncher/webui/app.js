@@ -2671,9 +2671,11 @@ function updateLaunchButton() {
       label = "仅本机可启动";
       title = "仅允许在运行 MoMoLauncher 的电脑上启动原神";
       mode = "blocked";
-    } else if (info.exm_available === false) {
+    } else if ((info.launch_backend_effective === "gfu" ? info.gfu_available === false : info.exm_available === false)) {
       label = "检查启动环境";
-      title = "未找到 Ex_M 启动器（loader.release.exe），点击检查启动环境";
+      title = info.launch_backend_effective === "gfu"
+        ? "未找到 GFU（unlockfps_nc.exe），点击检查启动环境"
+        : "未找到 Ex_M 启动器（loader.release.exe），点击检查启动环境";
       mode = "settings";
     } else if (info.game_path_valid === false) {
       label = "设置原神路径";
@@ -2735,7 +2737,9 @@ function startGameStartPolling() {
 async function launchGame() {
   if (launchingGame) return;
   if (desktopInfo && desktopInfo.local === false) return;
-  if (desktopInfo && (desktopInfo.exm_available === false || desktopInfo.game_path_valid === false)) {
+  const backend = desktopInfo?.launch_backend_effective === "gfu" ? "gfu" : "exh";
+  const backendReady = backend === "gfu" ? desktopInfo?.gfu_available !== false : desktopInfo?.exm_available !== false;
+  if (desktopInfo && (!backendReady || desktopInfo.game_path_valid === false)) {
     switchView("settings", { animate: false });
     if (window.MomoSettings && typeof window.MomoSettings.openGroup === "function") {
       window.MomoSettings.openGroup("startup");

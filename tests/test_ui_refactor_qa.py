@@ -242,6 +242,32 @@ class NewShellStaticTests(unittest.TestCase):
         ):
             self.assertIn(needle, self.css, f"今日任务深色可读性样式缺少 {needle}")
 
+    def test_launch_backend_and_cloud_policy_ui_contract(self):
+        policy = _read("launch_policy.js")
+        for needle in (
+            'id="desktopLaunchBackend"',
+            'id="desktopGfuFps"',
+            'id="desktopLaunchPolicyStatus"',
+            'id="desktopLaunchOverrideBtn"',
+        ):
+            self.assertIn(needle, self.html)
+        self.assertIn("立即检查策略", self.html)
+        for needle in ('id = "launchPolicyBanner"', 'id = "launchPolicyModalLayer"', "launchPolicyBanner", "launchPolicyModalLayer"):
+            self.assertIn(needle, policy)
+        for needle in (
+            "/api/launch-policy/check",
+            "/api/launch-policy/override",
+            "/api/launch-policy/notice/ack",
+            "/api/desktop/settings",
+            'action: "use_exh"',
+            "仍使用 ExH（我已知晓风险）",
+        ):
+            self.assertIn(needle, policy)
+        self.assertIn('<script src="/launch_policy.js"></script>', self.html)
+        self.assertIn(".launch-policy-banner", self.css)
+        self.assertIn(".launch-policy-modal", self.css)
+        self.assertIn('"launch_policy.js"', (ROOT / "momolauncher" / "service" / "web.py").read_text(encoding="utf-8"))
+
     def test_cache_bust_covers_all_new_shell_assets(self):
         web = (ROOT / "momolauncher" / "service" / "web.py").read_text(encoding="utf-8")
         for asset in ("official.js", "home.js", "settings.js", "shell.js"):
@@ -251,7 +277,7 @@ class NewShellStaticTests(unittest.TestCase):
     def test_privacy_docs_disclose_official_network_and_cache(self):
         privacy = (ROOT / "docs" / "privacy.md").read_text(encoding="utf-8")
         desktop = (ROOT / "docs" / "desktop.md").read_text(encoding="utf-8")
-        for needle in ("data/official-content/", "hyp-api.mihoyo.com", "不发送 Cookie", "64 MiB"):
+        for needle in ("data/official-content/", "hyp-api.mihoyo.com", "不发送 Cookie", "64 MiB", "raw.githubusercontent.com", "data/launch-policy-state.json"):
             self.assertIn(needle, privacy)
         for needle in ("Gate B", "得意黑", "Smiley Sans", "OFL-1.1", "game_path_valid", "官方内容", "frameless"):
             self.assertIn(needle, desktop)
