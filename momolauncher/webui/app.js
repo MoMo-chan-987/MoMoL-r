@@ -693,17 +693,34 @@ function renderAccounts() {
   loadAccountBalances();
 }
 
-// 米游社头像加载失败（被拦、链接失效）就退回默认头像，下次重绘也不再用这个地址
-function bindAvatarFallback(img) {
-  img.addEventListener(
+// 所有账号头像共用同一个失败兜底：被拦、链接失效时退回默认头像，
+// 并通知首页/侧栏/账号弹层一起更新，避免只有当前这张图回退。
+let avatarFallbackBound = false;
+function bindAvatarFallback() {
+  if (avatarFallbackBound) return;
+  avatarFallbackBound = true;
+  document.addEventListener(
     "error",
-    () => {
-      delete accountAvatars[img.dataset.avatarUid];
-      img.classList.remove("is-remote");
+    (event) => {
+      const img = event.target;
+      if (!(img instanceof HTMLImageElement)) return;
+      const key = String(img.dataset.avatarUid || "");
+      if (!key) return;
+      delete accountAvatars[key];
+      img.classList?.remove("is-remote");
+      img.removeAttribute?.("data-avatar-uid");
       img.src = DEFAULT_AVATAR;
+      momoEmit("momo:avatars", {});
     },
-    { once: true },
+    true,
   );
+}
+bindAvatarFallback();
+
+// 头像地址的单一来源：旧账号列表、侧栏、首页 HUD 和账号切换弹层都从这里取。
+function accountAvatarUrl(account) {
+  const key = avatarKey(account);
+  return key ? accountAvatars[key] || "" : "";
 }
 
 // 头像只是装饰：取不到就一直用默认头像，不提示、不重试
@@ -718,6 +735,7 @@ async function loadAccountAvatars() {
     const data = await api(`/api/account/avatars?uids=${keys.join(",")}`);
     Object.assign(accountAvatars, data.avatars || {});
     applyAccountAvatars();
+    momoEmit("momo:avatars", {});
   } catch {
     // 保持默认头像
   }
@@ -750,6 +768,7 @@ function forgetAccountAvatar(account) {
   delete accountAvatars[key];
   avatarRequested.delete(key);
   accountBalances.delete(key);
+  momoEmit("momo:avatars", {});
 }
 
 function accountCard(account, index) {
@@ -6160,6 +6179,7 @@ window.MomoLegacy = {
   getLastStatus: () => lastStatus,
   getActiveView: () => activeView,
   getAccounts: () => (config && Array.isArray(config.accounts) ? config.accounts : []),
+  getAccountAvatarUrl: accountAvatarUrl,
 };
 
 startApp();

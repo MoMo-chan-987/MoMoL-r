@@ -6,6 +6,7 @@
   const ACCOUNT_KEY = "momolauncher.displayAccount";
   const ROLE_KEY = "momolauncher.displayRole";
   const ONBOARDING_KEY = "momolauncher.onboardingDismissed";
+  const DEFAULT_AVATAR = "/assets/momo-avatar.png";
   const reducedMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
   const ui = {
@@ -52,6 +53,16 @@
 
   function accountKey(account) {
     return String((account && (account.stuid || account.name)) || "");
+  }
+  function avatarUrl(account) {
+    if (!account || !account.stuid || typeof L().getAccountAvatarUrl !== "function") return "";
+    return String(L().getAccountAvatarUrl(account) || "");
+  }
+  function avatarMarkup(account, className) {
+    const url = avatarUrl(account);
+    const uid = String((account && account.stuid) || "");
+    const attrs = url && uid ? ` data-avatar-uid="${esc(uid)}"` : "";
+    return `<img${className ? ` class="${esc(className)}"` : ""} src="${esc(url || DEFAULT_AVATAR)}"${attrs} referrerpolicy="no-referrer" alt="">`;
   }
   function loggedAccounts() {
     const config = L().getConfig ? L().getConfig() : null;
@@ -173,13 +184,23 @@
       rows = rowHtml("resin", "原粹树脂", "i-resin", resin, "bar-lav") + rowHtml("coin", "洞天宝钱", "i-teapot", coin, "bar-rose");
       if (err) rows += `<div class="hud-error"><span>便笺读取失败</span><button type="button" data-mm-note-retry>重试</button></div>`;
     }
-    host.innerHTML = `<button class="hud-account" type="button" data-mm-account-toggle aria-haspopup="dialog" aria-expanded="${ui.accountOpen}"><img class="hud-avatar" src="/assets/momo-avatar.png" alt=""><span class="hud-account-copy"><strong>${greeting()}，${esc(account.name || "旅行者")}</strong><small>${esc(roleText)}</small></span>${svg("i-chevron-right", 13)}</button><div class="hud-resources">${rows}</div>`;
+    host.innerHTML = `<button class="hud-account" type="button" data-mm-account-toggle aria-haspopup="dialog" aria-expanded="${ui.accountOpen}">${avatarMarkup(account, "hud-avatar")}<span class="hud-account-copy"><strong>${greeting()}，${esc(account.name || "旅行者")}</strong><small>${esc(roleText)}</small></span>${svg("i-chevron-right", 13)}</button><div class="hud-resources">${rows}</div>`;
   }
 
   function renderAvatar() {
     const account = currentAccount();
     const img = $("mmAvatarImg");
-    if (img) img.src = "/assets/momo-avatar.png";
+    if (img) {
+      const url = avatarUrl(account);
+      img.referrerPolicy = "no-referrer";
+      if (url) {
+        img.dataset.avatarUid = String(account.stuid || "");
+        img.src = url;
+      } else {
+        delete img.dataset.avatarUid;
+        img.src = DEFAULT_AVATAR;
+      }
+    }
     const presence = $("mmPresence");
     if (presence) presence.classList.toggle("is-guest", !account);
     const btn = $("mmAvatarBtn");
@@ -205,7 +226,7 @@
     const list = accounts.length
       ? accounts.map((item) => {
           const selected = account && accountKey(item) === accountKey(account);
-          return `<button class="pop-account${selected ? " is-selected" : ""}" type="button" data-mm-select-account="${esc(accountKey(item))}"><img src="/assets/momo-avatar.png" alt=""><span class="pop-account-copy"><strong>${esc(item.name || "未命名账号")}</strong><small>UID ${esc(item.stuid || "")}</small></span>${selected ? svg("i-check", 15) : ""}</button>`;
+          return `<button class="pop-account${selected ? " is-selected" : ""}" type="button" data-mm-select-account="${esc(accountKey(item))}">${avatarMarkup(item)}<span class="pop-account-copy"><strong>${esc(item.name || "未命名账号")}</strong><small>UID ${esc(item.stuid || "")}</small></span>${selected ? svg("i-check", 15) : ""}</button>`;
         }).join("")
       : `<div class="pop-empty">${svg("i-user", 22)}<strong>还没有登录账号</strong><span>登录后可在首页查看树脂、宝钱与今日签到。</span></div>`;
     const roleRow = role
@@ -620,6 +641,7 @@
       if (event.key === "Escape" && ui.accountOpen) { ui.accountOpen = false; refreshAll(); $("mmHud")?.querySelector("[data-mm-account-toggle]")?.focus?.(); }
     });
     document.addEventListener("momo:config", refreshAll);
+    document.addEventListener("momo:avatars", refreshAll);
     document.addEventListener("momo:note", refreshAll);
     document.addEventListener("momo:status", refreshAll);
     document.addEventListener("momo:desktop", refreshAll);

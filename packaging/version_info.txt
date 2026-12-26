@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(12260, 0, 0, 0),
-    prodvers=(12260, 0, 0, 0),
+    filevers=(12261, 0, 0, 0),
+    prodvers=(12261, 0, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'MoMoLauncher'),
             StringStruct('FileDescription', 'MoMoLauncher Desktop'),
-            StringStruct('FileVersion', '12260'),
+            StringStruct('FileVersion', '12261'),
             StringStruct('InternalName', 'MoMoLauncher'),
             StringStruct('LegalCopyright', 'MIT License. Based on MiyoQian.'),
             StringStruct('OriginalFilename', 'MoMoLauncher.exe'),
             StringStruct('ProductName', 'MoMoLauncher'),
-            StringStruct('ProductVersion', '12260')
+            StringStruct('ProductVersion', '12261')
           ]
         )
       ]

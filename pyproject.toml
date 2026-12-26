@@ -1,6 +1,6 @@
 [project]
 name = "momolauncher"
-version = "12260"
+version = "12261"
 description = "MoMoLauncher：米游签桌面版（原神签到、便笺与商品兑换）"
 readme = "README.md"
 license = "MIT"

@@ -332,6 +332,25 @@ class ExmGamepathReadWriteTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             desktoplib.write_exm_gamepath(self.release, "E:\\Games\\YuanShen.exe")
 
+    def test_reconcile_restores_blank_gamepath_from_config_and_keeps_exm_options(self):
+        exe = self.root / "game" / "YuanShen.exe"
+        exe.parent.mkdir()
+        exe.write_bytes(b"MZ-FAKE-EXE")
+        self._write("fpsvalue=144\nndither=1\nhideuid=1\ngamepath=\nextra=keep=me\n")
+        config = {"desktop": {"game_path": str(exe)}}
+        self.assertTrue(desktoplib.reconcile_exm_gamepath(config, release_dir=self.release))
+        self.assertEqual(
+            self._read(),
+            f"fpsvalue=144\nndither=1\nhideuid=1\ngamepath={exe}\nextra=keep=me\n",
+        )
+        self.assertFalse(desktoplib.reconcile_exm_gamepath(config, release_dir=self.release))
+
+        # 空值或失效路径不应覆盖用户已有的 Ex_M 配置。
+        desktoplib.write_exm_gamepath(self.release, "E:\\Keep\\YuanShen.exe")
+        self.assertFalse(desktoplib.reconcile_exm_gamepath({"desktop": {"game_path": str(self.root / "missing.exe")}}, release_dir=self.release))
+        self.assertFalse(desktoplib.reconcile_exm_gamepath({"desktop": {"game_path": ""}}, release_dir=self.release))
+        self.assertEqual(desktoplib.read_exm_gamepath(self.release), "E:\\Keep\\YuanShen.exe")
+
 
 class ExmOptionsReadWriteTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -570,7 +589,7 @@ class DesktopInfoTests(_AppCase):
         )
         self.assertIs(info["local"], True)
         self.assertIs(info["desktop_mode"], False)
-        self.assertEqual(info["version"], "12260")
+        self.assertEqual(info["version"], "12261")
         self.assertEqual(info["repo"], "MoMo-chan-987/MoMoL-r")
         self.assertEqual(info["release_url"], "https://github.com/MoMo-chan-987/MoMoL-r/releases")
         self.assertEqual(info["close_behavior"], "minimize_to_taskbar")
@@ -618,6 +637,18 @@ class DesktopInfoTests(_AppCase):
             info = self.app.desktop_info()
         self.assertEqual(info["game_path"], str(exe))
         self.assertIs(info["game_path_valid"], True)
+
+    def test_startup_restores_exm_gamepath_from_saved_config_after_upgrade(self):
+        release = self.make_exm("fpsvalue=144\nndither=1\nhideuid=1\ngamepath=\n")
+        exe = self.make_exe()
+        with self.app.lock:
+            self.app.config["desktop"]["game_path"] = str(exe)
+            save_config(self.config_path, self.app.config)
+        with patch.dict(os.environ, {"MOMOLAUNCHER_EXM_DIR": str(release)}):
+            restarted = WebApp(self.config_path, host="127.0.0.1", port=0)
+        self.assertEqual(self.read_exm(release), f"fpsvalue=144\nndither=1\nhideuid=1\ngamepath={exe}\n")
+        self.assertEqual(desktoplib.read_exm_options(release), {"fpsvalue": 144, "ndither": 1, "hideuid": 1})
+        self.assertTrue(any("升级兼容" in line for line in restarted.logs))
 
     def test_exm_unavailable_when_no_candidate(self):
         empty_project = self.root / "nope"

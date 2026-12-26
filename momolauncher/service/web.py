@@ -179,6 +179,15 @@ class WebApp:
         )
         self._launch_capture: LaunchCapture | None = None
         self._server: ThreadingHTTPServer | None = None
+        # Upgrade compatibility: the Inno installer keeps an existing
+        # ex_m/Release/config, but older 12260 installers could replace it with
+        # a blank gamepath. Restore the path already saved in config.yaml at
+        # startup without touching the other Ex_M options.
+        try:
+            if desktoplib.reconcile_exm_gamepath(self.config):
+                self.log("升级兼容：已按 config.yaml 恢复 Ex_M 游戏路径", "desktop")
+        except OSError as exc:
+            self.log(f"升级兼容：恢复 Ex_M 游戏路径失败：{exc}", "desktop")
 
     def start(self) -> None:
         self.scheduler.start()

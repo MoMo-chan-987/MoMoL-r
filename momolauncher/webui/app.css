@@ -1363,7 +1363,7 @@ textarea:focus {
   flex: 0 0 auto;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
 }
@@ -1411,7 +1411,7 @@ textarea:focus {
   border-radius: 999px;
   background: var(--panel-soft);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .acc-chip.on {
@@ -1542,7 +1542,7 @@ textarea:focus {
   border-radius: 999px;
   color: var(--muted);
   background: var(--primary-soft);
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   line-height: 18px;
   white-space: nowrap;
@@ -1641,7 +1641,7 @@ textarea:focus {
   background: #edf8f3;
   border: 1px solid #bce5d4;
   color: var(--ok);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
 }
 
@@ -3260,7 +3260,7 @@ textarea:focus {
 .note-eyebrow {
   margin: 0 0 2px;
   color: var(--primary-strong);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1.5;
@@ -3300,7 +3300,7 @@ textarea:focus {
 
 .note-summary dt {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
   letter-spacing: 0.02em;
@@ -3327,7 +3327,7 @@ textarea:focus {
 
 .note-summary dd small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   white-space: nowrap;
   overflow: hidden;
@@ -3429,7 +3429,7 @@ textarea:focus {
   border-radius: 999px;
   color: var(--primary-strong);
   background: #f5f2fb;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.6;
   white-space: nowrap;
@@ -3547,7 +3547,7 @@ textarea:focus {
   border-radius: 999px;
   color: #563f8c;
   background: #f8f6fd;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.65;
   white-space: nowrap;
@@ -3671,7 +3671,7 @@ textarea:focus {
   border-radius: 999px;
   color: #8b2047;
   background: #f6d9e4;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.65;
   white-space: nowrap;
@@ -3802,7 +3802,7 @@ textarea:focus {
   min-height: 44px;
   padding: 3px 0 3px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
@@ -3879,7 +3879,7 @@ textarea:focus {
 
 .note-extra-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.55;
   white-space: nowrap;
@@ -3896,13 +3896,13 @@ textarea:focus {
 
 .note-extra-value span {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .note-extra-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -3923,7 +3923,7 @@ textarea:focus {
   padding-top: 9px;
   border-top: 1px dashed #e6e1f3;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -4008,7 +4008,7 @@ textarea:focus {
   border-radius: 999px;
   color: #9a3341;
   background: #fbe4e6;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.65;
   font-variant-numeric: tabular-nums;
@@ -4570,7 +4570,7 @@ textarea:focus {
   height: 22px;
   border: 0;
   border-radius: 50%;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 760;
   line-height: 1;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
@@ -4594,7 +4594,7 @@ textarea:focus {
   max-width: 58%;
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
@@ -4655,7 +4655,7 @@ textarea:focus {
 .note-preview-res-label {
   flex: none;
   color: #38285e;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 680;
   line-height: 1.5;
   white-space: nowrap;
@@ -4667,7 +4667,7 @@ textarea:focus {
   border-radius: 999px;
   color: #8b2047;
   background: #f6d9e4;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.7;
   white-space: nowrap;
@@ -4691,7 +4691,7 @@ textarea:focus {
 
 .note-preview-res-value span {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -4740,7 +4740,7 @@ textarea:focus {
 .note-preview-res-empty {
   margin-left: auto;
   color: #8a7ea6;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   white-space: nowrap;
 }
@@ -4748,7 +4748,7 @@ textarea:focus {
 .note-preview-countdown {
   flex: 0 0 auto;
   color: #5a4b7c;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 550;
   line-height: 1.5;
   white-space: nowrap;
@@ -4853,7 +4853,7 @@ textarea:focus {
   border-radius: 999px;
   color: #9a3341;
   background: #fbe4e6;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.7;
   white-space: nowrap;
@@ -4866,7 +4866,7 @@ textarea:focus {
 
 .note-preview-alert-detail {
   color: #765057;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -4897,7 +4897,7 @@ textarea:focus {
   border-color: transparent;
   color: var(--primary-strong);
   background: transparent;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -4960,7 +4960,7 @@ textarea:focus {
 
 .note-preview-state-copy span {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -4991,7 +4991,7 @@ textarea:focus {
   border-color: #eccbd0;
   color: #8d2b38;
   background: #fff;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .note-preview-state-btn:hover {
@@ -5008,7 +5008,7 @@ textarea:focus {
 .note-preview-mutedline {
   margin: 0 2px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
 }
 
@@ -5094,7 +5094,7 @@ textarea:focus {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -5119,7 +5119,7 @@ textarea:focus {
   padding: 0 9px;
   gap: 4px;
   border-radius: 7px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .note-preview-actions button svg {
@@ -5171,7 +5171,7 @@ textarea:focus {
   }
 
   .note-preview-countdown {
-    font-size: 10.5px;
+    font-size: 12px;
   }
 
   .note-preview-meta {
@@ -5229,7 +5229,7 @@ textarea:focus {
   border-radius: 999px;
   color: var(--muted);
   background: var(--panel-soft);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.7;
   white-space: nowrap;
@@ -5274,7 +5274,7 @@ textarea:focus {
   display: block;
   margin-top: 1px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -5282,7 +5282,7 @@ textarea:focus {
   display: block;
   margin-top: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -5292,13 +5292,13 @@ textarea:focus {
   border-radius: 4px;
   background: #f2effa;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .desktop-exm-note {
   margin: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -5338,7 +5338,7 @@ textarea:focus {
 
 .desktop-exm-options-head > span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .desktop-exm-options code,
@@ -5347,7 +5347,7 @@ textarea:focus {
   border-radius: 4px;
   background: #f2effa;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: #5d4b84;
 }
 
@@ -5394,13 +5394,13 @@ textarea:focus {
 
 .desktop-exm-toggle span small {
   margin-top: 1px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .desktop-exm-options-note {
   margin: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
@@ -5525,7 +5525,7 @@ textarea:focus {
 
 @media (max-width: 480px) {
   .brand-sub {
-    font-size: 11px;
+    font-size: 12px;
     vertical-align: 2px;
   }
 
@@ -5803,7 +5803,7 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 5px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -5860,7 +5860,7 @@ input:focus, select:focus, textarea:focus {
   padding: 0 10px;
   gap: 4px;
   border-radius: 9px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #6950a3;
   border-color: #e2d3f0;
@@ -5931,7 +5931,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .daily-section-sub {
-  font-size: 10.5px;
+  font-size: 12px;
   color: #a08dae;
 }
 
@@ -5962,7 +5962,7 @@ input:focus, select:focus, textarea:focus {
 
 .daily-game-note {
   margin: 1px 0 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -6001,14 +6001,14 @@ input:focus, select:focus, textarea:focus {
 }
 
 .daily-item-main strong {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #41305b;
   overflow-wrap: anywhere;
 }
 
 .daily-item-account {
-  font-size: 10px;
+  font-size: 12px;
   color: #9a89a9;
   overflow-wrap: anywhere;
 }
@@ -6020,7 +6020,7 @@ input:focus, select:focus, textarea:focus {
   flex-wrap: wrap;
   gap: 3px 7px;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--muted);
 }
@@ -6034,7 +6034,7 @@ input:focus, select:focus, textarea:focus {
   border-radius: 999px;
   background: #fdf5e6;
   color: #8a601f;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -6060,7 +6060,7 @@ input:focus, select:focus, textarea:focus {
   padding: 1px 7px;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.65;
   white-space: nowrap;
@@ -6117,7 +6117,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .daily-cloud-main strong {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #41305b;
   overflow-wrap: anywhere;
@@ -6152,7 +6152,7 @@ input:focus, select:focus, textarea:focus {
   justify-content: flex-end;
   gap: 3px 6px;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .daily-bbs-progress {
@@ -6173,13 +6173,13 @@ input:focus, select:focus, textarea:focus {
 }
 
 .daily-bbs-top strong {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #4b3768;
 }
 
 .daily-bbs-nums {
-  font-size: 10.5px;
+  font-size: 12px;
   color: #7d6b92;
 }
 
@@ -6209,7 +6209,7 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 9px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.55;
   color: #8b7a9d;
 }
@@ -6220,7 +6220,7 @@ input:focus, select:focus, textarea:focus {
   gap: 5px;
   padding: 4px 2px;
   border-bottom: 1px dashed #f0e5f4;
-  font-size: 11.5px;
+  font-size: 12px;
   min-width: 0;
 }
 
@@ -6241,7 +6241,7 @@ input:focus, select:focus, textarea:focus {
   border-radius: 999px;
   background: #f4eefb;
   color: #7c5dc0;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -6254,7 +6254,7 @@ input:focus, select:focus, textarea:focus {
 
 .daily-subhead {
   padding: 0 2px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 650;
   color: #9482a5;
 }
@@ -6266,7 +6266,7 @@ input:focus, select:focus, textarea:focus {
   gap: 3px 6px;
   padding: 4px 2px;
   border-bottom: 1px dashed #f0e5f4;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .daily-forum:last-child {
@@ -6282,7 +6282,7 @@ input:focus, select:focus, textarea:focus {
 
 .daily-forum-note {
   flex-basis: 100%;
-  font-size: 10px;
+  font-size: 12px;
   color: #9383a5;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -6294,14 +6294,14 @@ input:focus, select:focus, textarea:focus {
   border-radius: 9px;
   background: #fff4f6;
   color: #a04354;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
 .daily-failures strong {
   display: block;
   margin-bottom: 2px;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .daily-failures ul {
@@ -6317,7 +6317,7 @@ input:focus, select:focus, textarea:focus {
 
 .daily-empty {
   margin: 1px 0 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: #9383a5;
   line-height: 1.5;
 }
@@ -6365,7 +6365,7 @@ input:focus, select:focus, textarea:focus {
   border-radius: 999px;
   background: #fff;
   color: #7a5bc0;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 650;
   line-height: 1.7;
   font-variant-numeric: tabular-nums;
@@ -6388,7 +6388,7 @@ input:focus, select:focus, textarea:focus {
 
 .update-install-metrics {
   margin: 0;
-  font-size: 10.5px;
+  font-size: 12px;
   color: #7d6b92;
   font-variant-numeric: tabular-nums;
 }
@@ -6411,7 +6411,7 @@ input:focus, select:focus, textarea:focus {
 
 .update-install-detail {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: #655476;
   overflow-wrap: anywhere;
@@ -6427,7 +6427,7 @@ input:focus, select:focus, textarea:focus {
   margin-left: auto;
   padding: 0 10px;
   border-radius: 8px;
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
 }

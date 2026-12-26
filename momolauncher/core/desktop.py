@@ -381,6 +381,27 @@ def effective_game_path(config: Mapping[str, Any]) -> str:
     return read_exm_gamepath()
 
 
+def reconcile_exm_gamepath(config: Mapping[str, Any], release_dir: str | pathlib.Path | None = None) -> bool:
+    """升级兼容：把 config.yaml 中有效的桌面游戏路径补回 Ex_M 的 ``Release/config``。
+
+    内置更新会用安装包覆盖 ``ex_m/Release/config``。安装器现在会保留已有的
+    config；这里再处理已经被旧安装器清空、但 ``desktop.game_path`` 仍然有效的
+    情况，避免用户升级后需要重新填写路径。只写有效的配置路径，且只替换
+    ``gamepath`` 行，保留 fpsvalue / ndither / hideuid 等其它内容。
+    """
+
+    configured = configured_game_path(config)
+    if not configured or not is_valid_game_exe(configured):
+        return False
+    release = pathlib.Path(release_dir) if release_dir is not None else find_exm_release_dir()
+    if release is None or not (release / EXM_CONFIG_NAME).is_file():
+        return False
+    if read_exm_gamepath(release) == configured:
+        return False
+    write_exm_gamepath(release, configured)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # 原神进程检测（点击启动后由前端轮询，用于自动最小化到任务栏）
 # ---------------------------------------------------------------------------

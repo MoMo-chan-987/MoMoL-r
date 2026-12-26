@@ -21,6 +21,15 @@ def _build_module():
 
 
 class ReleasePackagingTests(unittest.TestCase):
+    def test_installer_preserves_existing_exm_config_on_upgrade(self):
+        installer = (ROOT / "installer" / "MoMoLauncher.iss").read_text(encoding="utf-8")
+        wildcard = next(line for line in installer.splitlines() if 'Source: "..\\dist\\MoMoLauncher\\*"' in line)
+        self.assertIn("ex_m\\Release\\config", wildcard)
+        preserve = next(line for line in installer.splitlines() if 'Source: "..\\dist\\MoMoLauncher\\ex_m\\Release\\config"' in line)
+        self.assertIn('DestDir: "{app}\\ex_m\\Release"', preserve)
+        self.assertIn("onlyifdoesntexist", preserve)
+        self.assertNotIn("ignoreversion", preserve)
+
     def test_clear_exm_dist_gamepath_keeps_other_options_and_clears_path(self):
         module = _build_module()
         with tempfile.TemporaryDirectory() as tmp:

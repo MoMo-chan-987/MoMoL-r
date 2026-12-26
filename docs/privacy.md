@@ -66,16 +66,17 @@
 5. 提交并推送（pre-push 会检查新增提交）；创建/更新 Release 时**只上传** `release/MoMoLauncher-Setup-<版本>.exe` 与 `release/SHA256SUMS.txt`，并更新说明中的 SHA。
 6. 上传后抽查公开资产列表与安装包 SHA-256，确认无多余文件。
 
-## 当前审计记录（2026-12-25，12260）
+## 当前审计记录（2026-12-26，12261）
 
 - `git ls-files` 无 `config.yaml`、`data/`、`logs/`、`credentials*`、桌面状态文件；仅 `config.example.yaml` 模板。
 - 提交历史无上述运行数据；`privacy_guard.py --history` 通过。
 - 公开 Release 每个版本仅含 `MoMoLauncher-Setup-<版本>.exe`、`SHA256SUMS.txt`；历史版本保留（`v12240`、`v12241`、`v12242`…），`dist/MoMoLauncher` 无运行数据。
 - 已安装版的 `config.yaml` / `data/credentials.yaml` 位于你选择的安装目录（默认 `%LOCALAPPDATA%\Programs\MoMoLauncher`，也可安装到 `D:\Softwares\MoMoLauncher`），不在仓库目录中；核对只查看文件是否存在与大小/时间，不读取或输出内容。
 - 12242 起独立浏览器 Web UI 已移除：本地回环服务只服务桌面窗口，非回环请求 403；旧 `web` 配置段（含旧密码哈希）加载时丢弃；`momolauncher/webui/` 是桌面内嵌界面本体，不是可删除的独立站点。
-- 12252 界面重构新增 `data/official-content/` 本机缓存（公开 feed + 按需下载的官方图片，上限 64 MiB，不含账号/凭证；关闭官方内容后不联网也不读缓存）；仅从官方公开启动器接口与官方 CDN（mihoyo.com / miyoushe.com）无 Cookie 读取；`official` 设置只能通过 `/api/official/settings` 修改，普通 `/api/config` 保存会保留服务端值。字体目录只新增得意黑 Smiley Sans（OFL-1.1）与许可文本。
+- 12252 界面重构新增 `data/official-content/` 本机缓存（公开 feed + 按需下载的官方图片，上限 64 MiB，不含账号/凭证；关闭官方内容后不联网也不读缓存）；仅从官方公开启动器接口与官方 CDN（mihoyo.com / miyoushe.com）无 Cookie 读取；`official` 设置只能通过 `/api/official/settings` 修改，普通 `/api/config` 保存会保留服务端值。字体目录包含默认界面字体 HarmonyOS Sans SC（Regular / Medium / Bold 未修改字重，随官方许可文本）与仅用于品牌装饰的得意黑 Smiley Sans（OFL-1.1）；字体通过本机回环静态资源提供，不请求外部字体服务，也不包含账号数据。
 - 启动策略云控：客户端启动时及约每 30 分钟只读 GET `https://raw.githubusercontent.com/MoMo-chan-987/MoMoL-r/control/launch-policy.json`，校验 Ed25519 签名，不发送 Cookie、Authorization 或账号信息；最近有效策略、手动例外、已确认通知及“是否经历过强制”的本地提示标记缓存在 `data/launch-policy-state.json`。不新增遥测。随包 GFU 自身启动时仍会向其上游 `ys.ex-m.net` 请求版本信息（无账号数据）；MoMoLauncher 仅通过 `LastVersionNotify` 抑制其更新弹窗，不阻止该请求。GFU 不读取账号/凭证。
 - 12260 的安装版一键更新下载阶段可取消：取消会关闭当前下载响应并删除系统临时更新目录里未完成的安装包/校验文件；不新增网络请求、遥测或本地数据文件。
 - 12260 起点击「启动【数据删除】」时 Ex_M 的黑色控制台窗口隐藏；Ex_M 的 stdout/stderr 只写入系统临时目录 `MoMoLauncher-launch-*/launch.log`（最多读取 64 KiB）并转换为应用内「Ex_M 启动信息」提醒，下一次 Ex_M 启动或程序退出时清理；若未捕获到文字，则仅使用本地配置已有的游戏目录/路径与 loader 工作目录生成回退行。不会发送到网络，也不包含账号/凭证。
+- 12261 只调整界面字体（默认 HarmonyOS Sans SC，随官方许可文本）、文字字号/颜色、头像展示与设置导航对齐，不新增网络请求、遥测或本地数据文件；升级保留已有 `ex_m/Release/config`（含游戏路径），启动时只把 `config.yaml` 中已有的有效游戏路径补回 ExM 配置，不上传任何配置。
 
 如发现任何疑似泄漏或对守卫有疑问，请先不要推送/上传，人工确认后再继续。

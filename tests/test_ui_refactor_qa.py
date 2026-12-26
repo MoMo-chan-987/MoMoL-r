@@ -161,17 +161,79 @@ class NewShellStaticTests(unittest.TestCase):
             self.assertIn(needle, self.html)
         self.assertIn("momo:view", self.shell)
 
-    def test_font_is_smiley_only_and_license_is_bundled(self):
+    def test_font_is_harmony_default_and_licenses_are_bundled(self):
         fonts = WEBUI / "assets" / "fonts"
         names = sorted(path.name for path in fonts.iterdir() if path.is_file())
-        self.assertEqual(names, ["OFL-SmileySans.txt", "SmileySans-Oblique.ttf"])
-        self.assertGreater((fonts / "SmileySans-Oblique.ttf").stat().st_size, 1_000_000)
-        license_text = (fonts / "OFL-SmileySans.txt").read_text(encoding="utf-8", errors="replace")
-        self.assertIn("SIL OPEN FONT LICENSE", license_text)
-        self.assertIn('font-family: "MoMo Display"', self.css)
-        self.assertIn('SmileySans-Oblique.ttf', self.css)
-        self.assertIn('Bahnschrift', self.css)
-        self.assertIn("--font: \"MoMo Display\"", self.css)
+        self.assertEqual(
+            names,
+            [
+                "HarmonyOS-Sans-LICENSE.txt",
+                "HarmonyOS-Sans-SC-Bold.ttf",
+                "HarmonyOS-Sans-SC-Medium.ttf",
+                "HarmonyOS-Sans-SC-Regular.ttf",
+                "OFL-SmileySans.txt",
+                "SmileySans-Oblique.ttf",
+            ],
+        )
+        for weight in ("Regular", "Medium", "Bold"):
+            self.assertGreater((fonts / f"HarmonyOS-Sans-SC-{weight}.ttf").stat().st_size, 8_000_000)
+        harmony_license = (fonts / "HarmonyOS-Sans-LICENSE.txt").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("HarmonyOS Sans Fonts", harmony_license)
+        self.assertIn("License Notice", harmony_license)
+        smiley_license = (fonts / "OFL-SmileySans.txt").read_text(encoding="utf-8", errors="replace")
+        self.assertIn("SIL OPEN FONT LICENSE", smiley_license)
+        for needle in (
+            'font-family: "HarmonyOS Sans SC"',
+            'font-family: "MoMo Display"',
+            "HarmonyOS-Sans-SC-Regular.ttf",
+            "HarmonyOS-Sans-SC-Medium.ttf",
+            "HarmonyOS-Sans-SC-Bold.ttf",
+            "SmileySans-Oblique.ttf",
+            '--font: "HarmonyOS Sans SC"',
+            '--font-display: "HarmonyOS Sans SC"',
+            '--font-latin: "HarmonyOS Sans SC"',
+            '--font-brand: "MoMo Display"',
+        ):
+            self.assertIn(needle, self.css)
+        self.assertNotIn('--font: "MoMo Display"', self.css)
+        self.assertNotIn("Bahnschrift", self.css)
+
+    def test_readability_tokens_and_minimum_functional_font_size(self):
+        for name in ("ui.css", "app.css"):
+            css = _read(name)
+            sizes = [float(m.group(1)) for m in re.finditer(r"font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px", css)]
+            self.assertGreater(len(sizes), 50, name)
+            self.assertGreaterEqual(min(sizes), 12.0, f"{name} has functional text below 12px")
+        for needle in (
+            "--text-1: #FAF8FD",
+            "--text-2: #EFEBF5",
+            "--text-3: #DAD5E3",
+            ".mm-view .note-resource-amount strong { color: var(--text-1);",
+            ".mm-view .note-countdown { color: var(--text-2);",
+            ".mm-view .note-account-sub-warn { color: var(--warn); }",
+            ".view-settings .settings-nav-item { justify-content: flex-start; }",
+        ):
+            self.assertIn(needle, self.css)
+
+    def test_account_avatars_are_shared_across_home_and_sidebar(self):
+        app = _read("app.js")
+        home = _read("home.js")
+        for needle in (
+            'momoEmit("momo:avatars"',
+            "function accountAvatarUrl(account)",
+            "getAccountAvatarUrl: accountAvatarUrl",
+        ):
+            self.assertIn(needle, app)
+        for needle in (
+            'document.addEventListener("momo:avatars", refreshAll)',
+            "function avatarMarkup(account, className)",
+            'avatarMarkup(account, "hud-avatar")',
+            "L().getAccountAvatarUrl(account)",
+            "img.dataset.avatarUid = String(account.stuid || \"\")",
+        ):
+            self.assertIn(needle, home)
+        self.assertNotIn('<img class="hud-avatar" src="/assets/momo-avatar.png"', home)
+        self.assertNotIn('<button class="pop-account${selected ? " is-selected" : ""}" type="button" data-mm-select-account="${esc(accountKey(item))}"><img src="/assets/momo-avatar.png"', home)
 
     def test_home_hero_prefetches_blob_and_retries_slow_official_images(self):
         for needle in (
@@ -206,8 +268,8 @@ class NewShellStaticTests(unittest.TestCase):
             ".mm-view :where(button.icon-only)",
             ".mm-view .acc-add-card { width: 100%; min-height: 42px; border-style: dashed;",
             ".mm-view .choice-button {",
-            "--text-2: #EEE8F8",
-            "--text-3: #D1C4E4",
+            "--text-2: #EFEBF5",
+            "--text-3: #DAD5E3",
         ):
             self.assertIn(needle, self.css, f"可读性/按钮修复缺少 {needle}")
         # 原型重置按钮样式仍在，但旧按钮获得可读的 padding 与字号
@@ -370,7 +432,7 @@ class NewShellStaticTests(unittest.TestCase):
         desktop = (ROOT / "docs" / "desktop.md").read_text(encoding="utf-8")
         for needle in ("data/official-content/", "hyp-api.mihoyo.com", "不发送 Cookie", "64 MiB", "raw.githubusercontent.com", "data/launch-policy-state.json"):
             self.assertIn(needle, privacy)
-        for needle in ("Gate B", "得意黑", "Smiley Sans", "OFL-1.1", "game_path_valid", "官方内容", "frameless"):
+        for needle in ("Gate B", "HarmonyOS Sans SC", "HarmonyOS-Sans-LICENSE.txt", "Smiley Sans", "OFL-1.1", "game_path_valid", "官方内容", "frameless"):
             self.assertIn(needle, desktop)
 
 

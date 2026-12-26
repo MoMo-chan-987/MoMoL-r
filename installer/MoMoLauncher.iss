@@ -3,7 +3,7 @@
 ; 构建前先运行 packaging\build_windows.py 生成 dist\MoMoLauncher。
 
 #define MyAppName "MoMoLauncher"
-#define MyAppVersion "12260"
+#define MyAppVersion "12261"
 #define MyAppPublisher "MoMoLauncher"
 #define MyAppExeName "MoMoLauncher.exe"
 
@@ -32,7 +32,7 @@ AppMutex=Local\MoMoLauncher.SingleInstance
 CloseApplications=no
 UsePreviousAppDir=yes
 SetupLogging=yes
-VersionInfoVersion=12260.0.0.0
+VersionInfoVersion=12261.0.0.0
 VersionInfoProductName={#MyAppName}
 VersionInfoDescription={#MyAppName} Setup
 
@@ -45,7 +45,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescripti
 
 [Files]
 ; 纵深防御：即使 dist 被误放了运行数据，也绝不随安装包分发（构建脚本另有硬检查）。
-Source: "..\dist\MoMoLauncher\*"; DestDir: "{app}"; Excludes: "config.yaml,desktop-state.json,desktop-ipc.json,qrcode.png,data\*,logs\*,*.log,*.har,*.cookie,*.dmp,credentials*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\MoMoLauncher\*"; DestDir: "{app}"; Excludes: "config.yaml,desktop-state.json,desktop-ipc.json,qrcode.png,data\*,logs\*,*.log,*.har,*.cookie,*.dmp,credentials*,ex_m\Release\config"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 升级时保留用户已有的 Ex_M 配置（gamepath/fpsvalue/ndither/hideuid）；全新安装才落默认的空白路径。
+Source: "..\dist\MoMoLauncher\ex_m\Release\config"; DestDir: "{app}\ex_m\Release"; Flags: onlyifdoesntexist
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\desktop.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\privacy.md"; DestDir: "{app}\docs"; Flags: ignoreversion
